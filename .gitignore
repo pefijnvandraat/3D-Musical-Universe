@@ -1,0 +1,25 @@
+# Dependencies and build output
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Test output
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/
+backend/.pytest_cache/
+.pytest_cache/
+__pycache__/
+*.pyc
+
+# Python environment and processed audio cache
+backend/.venv/
+.venv/
+backend/cache/
+backend/test-cache/
+
+# Local files
+.env
+*.log
+.DS_Store
+Thumbs.db
