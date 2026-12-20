@@ -1,0 +1,119 @@
+import { useRef, type ChangeEvent, type ReactElement } from 'react'
+import { loadDemo, openFile } from '../app/controller'
+import { ACCEPT_ATTRIBUTE } from '../audio/fileValidation'
+import { useFullscreen } from '../hooks/useFullscreen'
+import { useSettingsStore } from '../state/settingsStore'
+import { useUiStore } from '../state/uiStore'
+import { PRESET_ORDER, PRESETS } from '../scenes/presets'
+import { CollapseIcon, ExpandIcon, HelpIcon, SparkIcon, UploadIcon } from './icons'
+
+export function useFilePicker(): { open: () => void; input: ReactElement } {
+  const ref = useRef<HTMLInputElement>(null)
+  const onChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (file) void openFile(file)
+  }
+  return {
+    open: () => ref.current?.click(),
+    input: (
+      <input
+        ref={ref}
+        type="file"
+        accept={ACCEPT_ATTRIBUTE}
+        className="sr-only"
+        tabIndex={-1}
+        aria-hidden="true"
+        data-testid="file-input"
+        onChange={onChange}
+      />
+    ),
+  }
+}
+
+export function TopBar() {
+  const picker = useFilePicker()
+  const preset = useSettingsStore((s) => s.preset)
+  const applyPreset = useSettingsStore((s) => s.applyPreset)
+  const backend = useUiStore((s) => s.backend)
+  const health = useUiStore((s) => s.health)
+  const busy = useUiStore((s) => !['idle', 'ready', 'error', 'cancelled'].includes(s.job.phase))
+  const setHelpOpen = useUiStore((s) => s.setHelpOpen)
+  const fullscreen = useFullscreen()
+
+  const backendLabel =
+    backend === 'online'
+      ? `AI separation ready (${health?.device_name ?? health?.device ?? 'CPU'})`
+      : backend === 'offline'
+        ? 'AI separation offline'
+        : 'Checking AI separation'
+
+  return (
+    <header className="glass pointer-events-auto flex flex-wrap items-center gap-3 rounded-2xl px-4 py-2">
+      <div className="flex items-center gap-2">
+        <img src="/favicon.svg" alt="" className="h-7 w-7" />
+        <h1 className="text-[0.98rem] font-semibold tracking-wide text-white">
+          Music Universe <span className="bg-gradient-to-r from-violet-400 to-cyan-300 bg-clip-text text-transparent">3D</span>
+        </h1>
+      </div>
+
+      <div className="flex items-center gap-2">
+        <button type="button" className="btn btn-primary" onClick={picker.open} disabled={busy}>
+          <UploadIcon /> Upload music
+        </button>
+        <button type="button" className="btn" onClick={() => void loadDemo()} disabled={busy}>
+          <SparkIcon /> Demo signals
+        </button>
+        {picker.input}
+      </div>
+
+      <div role="radiogroup" aria-label="Visualization preset" className="flex items-center gap-1 rounded-xl bg-white/5 p-1">
+        {PRESET_ORDER.map((id) => (
+          <button
+            key={id}
+            type="button"
+            role="radio"
+            aria-checked={preset === id}
+            title={PRESETS[id].description}
+            onClick={() => applyPreset(id)}
+            className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+              preset === id ? 'bg-white/20 text-white shadow' : 'text-white/70 hover:bg-white/10 hover:text-white'
+            }`}
+          >
+            {PRESETS[id].name}
+          </button>
+        ))}
+      </div>
+
+      <div className="ml-auto flex items-center gap-2">
+        <span
+          className="hidden items-center gap-1.5 rounded-full bg-white/5 px-2.5 py-1 text-[0.7rem] text-white/75 md:inline-flex"
+          data-testid="backend-status"
+        >
+          <span
+            aria-hidden="true"
+            className={`h-2 w-2 rounded-full ${
+              backend === 'online' ? 'bg-emerald-400' : backend === 'offline' ? 'bg-rose-400' : 'bg-amber-300'
+            }`}
+          />
+          {backendLabel}
+        </span>
+        {fullscreen.supported && (
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={fullscreen.toggle}
+            aria-label={fullscreen.isFullscreen ? 'Exit full screen' : 'Enter full screen'}
+            aria-pressed={fullscreen.isFullscreen}
+            title="Full screen (F)"
+          >
+            {fullscreen.isFullscreen ? <CollapseIcon /> : <ExpandIcon />}
+          </button>
+        )}
+        <button type="button" className="icon-btn" onClick={() => setHelpOpen(true)} aria-label="Help" title="Help (H)">
+          <HelpIcon />
+        </button>
+      </div>
+    </header>
+  )
+}

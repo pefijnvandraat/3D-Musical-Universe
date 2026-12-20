@@ -1,0 +1,101 @@
+import { useEffect, useRef } from 'react'
+import { useUiStore } from '../state/uiStore'
+import { CloseIcon } from './icons'
+
+const SHORTCUTS: [string, string][] = [
+  ['Space', 'Play or pause'],
+  ['Left / Right arrow', 'Jump back or forward 5 seconds'],
+  ['1 - 9', 'Select an instrument'],
+  ['S / M', 'Solo or mute the selected instrument'],
+  ['Esc', 'Clear the selection'],
+  ['R', 'Reset the camera'],
+  ['F', 'Full screen'],
+  ['H', 'Open or close this help'],
+]
+
+export function HelpDialog() {
+  const open = useUiStore((s) => s.helpOpen)
+  const setOpen = useUiStore((s) => s.setHelpOpen)
+  const ref = useRef<HTMLDialogElement>(null)
+
+  useEffect(() => {
+    const dialog = ref.current
+    if (!dialog) return
+    if (open && !dialog.open) {
+      if (typeof dialog.showModal === 'function') dialog.showModal()
+      else dialog.setAttribute('open', '')
+    } else if (!open && dialog.open) {
+      if (typeof dialog.close === 'function') dialog.close()
+      else dialog.removeAttribute('open')
+    }
+  }, [open])
+
+  return (
+    <dialog
+      ref={ref}
+      onClose={() => setOpen(false)}
+      aria-labelledby="help-title"
+      className="glass m-auto max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-2xl p-6 text-left text-white/85"
+    >
+      <div className="flex items-start justify-between">
+        <h2 id="help-title" className="text-xl font-semibold text-white">
+          How Music Universe 3D works
+        </h2>
+        <button type="button" className="icon-btn" onClick={() => setOpen(false)} aria-label="Close help">
+          <CloseIcon />
+        </button>
+      </div>
+
+      <h3 className="mt-4 font-semibold text-white">Getting started</h3>
+      <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm">
+        <li>Choose <strong>Upload music</strong> (or drop a file on the window).</li>
+        <li>The AI splits the song into parts such as vocals, drums, bass and other instruments. This happens once per song; the result is remembered.</li>
+        <li>Press play. Each part gets its own shape that reacts only to its own sound.</li>
+      </ol>
+
+      <h3 className="mt-4 font-semibold text-white">What you see</h3>
+      <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
+        <li><strong>Vocals</strong> - flowing ribbons in cyan, violet and magenta. They follow the voice and its pitch.</li>
+        <li><strong>Drums</strong> - orange and red particle explosions and shockwaves on every hit.</li>
+        <li><strong>Bass</strong> - a large blue and purple energy sphere that swells with low notes.</li>
+        <li><strong>Piano</strong> - floating crystals that light up on notes and fade gently.</li>
+        <li><strong>Guitar</strong> - green and turquoise spirals that widen as the guitar gets louder.</li>
+        <li><strong>Strings</strong> - golden flowing light filaments (only shown if a strings part is available).</li>
+        <li><strong>Other instruments</strong> - a swirling nebula for everything the AI could not name.</li>
+        <li>The star in the middle reflects the whole song. It flares at big climaxes and calms in quiet passages.</li>
+      </ul>
+      <p className="mt-2 text-xs text-white/60">
+        Only parts the AI actually separated are shown. Guitar and piano need the 6-part model; if one of them is too faint
+        to separate reliably it stays inside "Other instruments". Pitch readings are estimates.
+      </p>
+
+      <h3 className="mt-4 font-semibold text-white">Moving around</h3>
+      <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
+        <li>Drag with the left mouse button to rotate. Scroll to zoom. Drag with the right mouse button to pan.</li>
+        <li>Click a shape (or a name in the left panel) to select it. Use <em>Focus</em> to fly the camera to it.</li>
+        <li><strong>Solo / Mute</strong> change what you hear. <strong>Show / Hide</strong> only changes what you see.</li>
+      </ul>
+
+      <h3 className="mt-4 font-semibold text-white">Keyboard shortcuts</h3>
+      <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+        {SHORTCUTS.map(([key, action]) => (
+          <div key={key} className="contents">
+            <dt>
+              <kbd className="rounded bg-white/10 px-1.5 py-0.5 text-xs">{key}</kbd>
+            </dt>
+            <dd>{action}</dd>
+          </div>
+        ))}
+      </dl>
+
+      <h3 className="mt-4 font-semibold text-white">If something does not work</h3>
+      <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
+        <li>
+          "AI separation offline": start the backend with <code className="rounded bg-white/10 px-1">backend\start.ps1</code>{' '}
+          and press <em>Check again</em>. Without it, songs play as one combined visual.
+        </li>
+        <li>Slow or choppy graphics: lower <em>Scene complexity</em> or <em>Particle density</em> on the right.</li>
+      </ul>
+    </dialog>
+  )
+}
