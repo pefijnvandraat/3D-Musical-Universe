@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react'
 import { cancelProcessing, dismissJobError } from '../app/controller'
 import { useUiStore, type JobPhase } from '../state/uiStore'
 
@@ -12,9 +13,34 @@ const TITLES: Partial<Record<JobPhase, string>> = {
   error: 'That did not work',
 }
 
+/** Estimates the time left from how fast the progress has moved so far. */
+function useTimeLeft(active: boolean, progress: number | null): string | null {
+  const startRef = useRef<{ time: number; progress: number } | null>(null)
+  const [label, setLabel] = useState<string | null>(null)
+  useEffect(() => {
+    if (!active || progress === null) {
+      startRef.current = null
+      setLabel(null)
+      return
+    }
+    const now = performance.now()
+    if (!startRef.current) startRef.current = { time: now, progress }
+    const done = progress - startRef.current.progress
+    const elapsed = (now - startRef.current.time) / 1000
+    if (done < 0.03 || elapsed < 5) {
+      setLabel('Estimating time left...')
+      return
+    }
+    const left = (elapsed / done) * (1 - progress)
+    setLabel(left < 60 ? 'Less than a minute left' : `About ${Math.round(left / 60)} min left`)
+  }, [active, progress])
+  return label
+}
+
 /** Progress card for uploads, AI separation and decoding. */
 export function ProcessingOverlay() {
   const job = useUiStore((s) => s.job)
+  const timeLeft = useTimeLeft(job.phase === 'separating', job.progress)
   if (job.phase === 'idle' || job.phase === 'ready' || job.phase === 'cancelled') return null
   const percent = job.progress !== null ? Math.round(job.progress * 100) : null
   const isError = job.phase === 'error'
@@ -60,8 +86,8 @@ export function ProcessingOverlay() {
             <p className="mt-1 text-right text-xs tabular-nums text-white/55">{percent !== null ? `${percent}%` : ''}</p>
             {job.phase === 'separating' && (
               <p className="mt-2 text-xs text-white/55">
-                The AI listens to the whole song and splits it into vocals, drums, bass and more. On a computer without a
-                graphics card this takes roughly as long as the song itself.
+                The AI listens to the whole song and splits it into vocals, drums, bass and more. Without a graphics card
+                this can take longer than the song itself. {timeLeft}
               </p>
             )}
           </>

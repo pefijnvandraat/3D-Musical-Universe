@@ -3,12 +3,13 @@ import { Suspense } from 'react'
 import { analysisEngine } from '../app/controller'
 import { useSettingsStore } from '../state/settingsStore'
 import { useStemsStore } from '../state/stemsStore'
+import { useUiStore } from '../state/uiStore'
 import { CameraRig, DEFAULT_CAMERA_POSITION } from './CameraRig'
 import { CentralCore } from './CentralCore'
 import { Effects } from './Effects'
 import { Environment } from './Environment'
 import { InstrumentLayer } from './InstrumentLayer'
-import { PerformanceGovernor } from './PerformanceGovernor'
+import { PerformanceGovernor, dprFor } from './PerformanceGovernor'
 
 /** Runs every stem's analysis once per frame, before any visual reads it. */
 function AnalysisDriver() {
@@ -30,10 +31,12 @@ function NoWebGL() {
 }
 
 export function UniverseCanvas() {
+  // The pixel ratio follows the adaptive quality level; it is the main lever for slow GPUs.
+  const quality = useUiStore((s) => s.quality)
   return (
     <Canvas
       flat
-      dpr={[1, 2]}
+      dpr={dprFor(quality)}
       camera={{ position: DEFAULT_CAMERA_POSITION, fov: 50, near: 0.1, far: 1200 }}
       gl={{ antialias: false, powerPreference: 'high-performance', alpha: false, stencil: false }}
       onPointerMissed={() => useStemsStore.getState().select(null)}

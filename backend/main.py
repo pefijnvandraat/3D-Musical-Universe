@@ -1,0 +1,92 @@
+"""Music Universe 3D separation service.
+
+Run from the backend folder:
+    .venv\\Scripts\\python -m uvicorn main:app --host 127.0.0.1 --port 8000
+"""
+
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+from typing import AsyncIterator
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from api.routes import router
+from config import Settings, load_settings, log_text
+from processing.jobs import JobManager
+from separation.base import Separator
+
+log = logging.getLogger("mu3d")
+
+
+def _configure_logging() -> None:
+    root = logging.getLogger()
+    if not root.handlers:
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("mu3d").setLevel(logging.INFO)
+
+
+def create_app(settings: Settings | None = None, separator: Separator | None = None) -> FastAPI:
+    settings = settings or load_settings()
+    _configure_logging()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        sep = separator
+        if sep is None:
+            from separation.demucs_separator import DemucsSeparator
+
+            sep = DemucsSeparator(settings)
+        # Importing PyTorch takes a few seconds; do it before accepting requests.
+        available = sep.available()
+        log.info(
+            "Separation engine available=%s device=%s (%s)",
+            available,
+            sep.device(),
+            log_text(sep.device_name()),
+        )
+        jobs = JobManager(settings, sep)
+        jobs.start()
+        app.state.separator = sep
+        app.state.jobs = jobs
+        try:
+            yield
+        finally:
+            jobs.stop()
+
+    app = FastAPI(title="Music Universe 3D separation service", version="1.0.0", lifespan=lifespan)
+    app.state.settings = settings
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(settings.cors_origins),
+        allow_methods=["GET", "POST", "DELETE"],
+        allow_headers=["*"],
+    )
+
+    @app.middleware("http")
+    async def reject_oversized_uploads(request: Request, call_next):  # type: ignore[no-untyped-def]
+        # Refuse oversized uploads before the body is received.
+        if request.method == "POST" and request.url.path == "/api/tracks":
+            length = request.headers.get("content-length")
+            if length and length.isdigit() and int(length) > settings.max_upload_bytes + 1024 * 1024:
+                return JSONResponse(
+                    {"detail": f"The file is larger than the {settings.max_upload_mb} MB upload limit."},
+                    status_code=413,
+                )
+        return await call_next(request)
+
+    app.include_router(router)
+
+    index = settings.frontend_dist / "index.html"
+    if index.is_file():
+        app.mount("/", StaticFiles(directory=settings.frontend_dist, html=True), name="frontend")
+
+    return app
+
+
+app = create_app()

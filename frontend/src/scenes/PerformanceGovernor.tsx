@@ -1,4 +1,4 @@
-import { useFrame, useThree } from '@react-three/fiber'
+import { addAfterEffect, useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import { registerProbe } from '../app/diagnostics'
 import { useSettingsStore, type Complexity } from '../state/settingsStore'
@@ -7,7 +7,8 @@ import { useUiStore, type QualityLevel } from '../state/uiStore'
 const LEVELS: QualityLevel[] = ['low', 'medium', 'high']
 const rank = (q: QualityLevel | Complexity) => LEVELS.indexOf(q)
 
-function dprFor(quality: QualityLevel): number {
+/** Canvas pixel ratio for a quality level. */
+export function dprFor(quality: QualityLevel): number {
   const device = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
   if (quality === 'high') return Math.min(device, 2)
   if (quality === 'medium') return Math.min(device, 1.25)
@@ -32,11 +33,9 @@ export function nextQuality(
  * exposed through the `perf` diagnostics probe so tests report actual numbers.
  */
 export function PerformanceGovernor() {
-  const setDpr = useThree((s) => s.setDpr)
   const gl = useThree((s) => s.gl)
   const complexity = useSettingsStore((s) => s.complexity)
   const adaptive = useSettingsStore((s) => s.adaptiveQuality)
-  const quality = useUiStore((s) => s.quality)
   const stats = useRef({
     frames: 0,
     time: 0,
@@ -48,7 +47,41 @@ export function PerformanceGovernor() {
     frameIndex: 0,
     frameCount: 0,
     qualityChanges: 0,
+    lastFrame: { calls: 0, triangles: 0, points: 0, lines: 0 },
+    frameStart: 0,
+    cpuTimes: new Float32Array(600),
+    cpuIndex: 0,
+    cpuCount: 0,
   })
+
+  // Main-thread time spent per frame on analysis, animation and issuing draw calls.
+  useEffect(
+    () =>
+      addAfterEffect(() => {
+        const s = stats.current
+        if (s.frameStart === 0) return
+        s.cpuTimes[s.cpuIndex] = performance.now() - s.frameStart
+        s.cpuIndex = (s.cpuIndex + 1) % s.cpuTimes.length
+        s.cpuCount++
+        s.frameStart = 0
+      }),
+    [],
+  )
+
+  // Count draw calls over the whole frame (scene plus every post-processing pass).
+  useEffect(() => {
+    const previous = gl.info.autoReset
+    gl.info.autoReset = false
+    return () => {
+      gl.info.autoReset = previous
+    }
+  }, [gl])
+  useFrame(() => {
+    stats.current.frameStart = performance.now()
+    const r = gl.info.render
+    stats.current.lastFrame = { calls: r.calls, triangles: r.triangles, points: r.points, lines: r.lines }
+    gl.info.reset()
+  }, -100)
 
   useEffect(() => {
     const ui = useUiStore.getState()
@@ -56,10 +89,6 @@ export function PerformanceGovernor() {
     else if (rank(ui.quality) > rank(complexity)) ui.setQuality(complexity)
     else if (rank(ui.quality) < rank(complexity) && stats.current.history.length === 0) ui.setQuality(complexity)
   }, [adaptive, complexity])
-
-  useEffect(() => {
-    setDpr(dprFor(quality))
-  }, [quality, setDpr])
 
   useEffect(
     () =>
@@ -69,10 +98,14 @@ export function PerformanceGovernor() {
         const times = Array.from(s.frameTimes.subarray(0, n)).sort((a, b) => a - b)
         const p95 = n > 0 ? times[Math.floor(n * 0.95)] : 0
         const mean = n > 0 ? times.reduce((a, b) => a + b, 0) / n : 0
+        const cn = Math.min(s.cpuCount, s.cpuTimes.length)
+        const cpu = Array.from(s.cpuTimes.subarray(0, cn)).sort((a, b) => a - b)
         return {
           fps: s.fps,
           averageFps: mean > 0 ? 1000 / mean : 0,
           p95FrameMs: p95,
+          cpuFrameMs: cn > 0 ? cpu[Math.floor(cn * 0.5)] : 0,
+          cpuP95FrameMs: cn > 0 ? cpu[Math.floor(cn * 0.95)] : 0,
           samples: n,
           history: [...s.history],
           quality: useUiStore.getState().quality,
@@ -82,9 +115,10 @@ export function PerformanceGovernor() {
             geometries: gl.info.memory.geometries,
             textures: gl.info.memory.textures,
             programs: gl.info.programs?.length ?? 0,
-            calls: gl.info.render.calls,
-            triangles: gl.info.render.triangles,
-            points: gl.info.render.points,
+            calls: s.lastFrame.calls,
+            triangles: s.lastFrame.triangles,
+            points: s.lastFrame.points,
+            lines: s.lastFrame.lines,
           },
           webgl: gl.getContext() instanceof WebGL2RenderingContext ? 'webgl2' : 'webgl1',
         }

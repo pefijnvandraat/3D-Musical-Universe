@@ -88,12 +88,14 @@ body,
     background: rgb(255 255 255 / 0.1);
     color: #fff;
   }
-  .icon-btn[aria-pressed='true'].is-solo {
+  .icon-btn[aria-pressed='true'].is-solo,
+  .btn[aria-pressed='true'].is-solo {
     background: rgb(250 204 21 / 0.22);
     color: #fde047;
     border-color: rgb(250 204 21 / 0.5);
   }
-  .icon-btn[aria-pressed='true'].is-mute {
+  .icon-btn[aria-pressed='true'].is-mute,
+  .btn[aria-pressed='true'].is-mute {
     background: rgb(239 68 68 / 0.22);
     color: #fca5a5;
     border-color: rgb(239 68 68 / 0.5);

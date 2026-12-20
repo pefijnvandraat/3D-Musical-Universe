@@ -8,7 +8,7 @@ import { useStemsStore } from '../state/stemsStore'
 import { useUiStore } from '../state/uiStore'
 import { slotPositions } from './slotRegistry'
 
-export const DEFAULT_CAMERA_POSITION: [number, number, number] = [0, 11.5, 25.5]
+export const DEFAULT_CAMERA_POSITION: [number, number, number] = [0, 13, 29.5]
 const DEFAULT_POS = new THREE.Vector3(...DEFAULT_CAMERA_POSITION)
 const ORIGIN = new THREE.Vector3()
 

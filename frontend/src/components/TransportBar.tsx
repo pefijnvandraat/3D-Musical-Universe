@@ -90,6 +90,12 @@ export function TransportBar() {
           onPointerUp={() => {
             scrubbing.current = false
           }}
+          onPointerCancel={() => {
+            scrubbing.current = false
+          }}
+          onBlur={() => {
+            scrubbing.current = false
+          }}
           onChange={(e) => {
             const t = Number(e.target.value)
             seek(t)

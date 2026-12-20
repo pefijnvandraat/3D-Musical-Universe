@@ -24,7 +24,7 @@ function StemRow({ stem, audible, selected, index }: { stem: StemUiState; audibl
 
   return (
     <li
-      className={`rounded-xl border px-2.5 py-2 transition ${
+      className={`rounded-xl border px-2.5 py-1.5 transition ${
         selected ? 'border-white/35 bg-white/10' : 'border-transparent hover:bg-white/5'
       }`}
       data-testid={`stem-row-${stem.id}`}
@@ -76,7 +76,7 @@ function StemRow({ stem, audible, selected, index }: { stem: StemUiState; audibl
           {stem.visible ? <EyeIcon /> : <EyeOffIcon />}
         </button>
       </div>
-      <div className="meter mt-1.5" aria-hidden="true">
+      <div className="meter mt-1" aria-hidden="true">
         <span ref={meterRef} style={{ background: `linear-gradient(90deg, ${color}55, ${color})` }} />
       </div>
     </li>
@@ -86,11 +86,12 @@ function StemRow({ stem, audible, selected, index }: { stem: StemUiState; audibl
 export function StemPanel() {
   const stems = useStemsStore((s) => s.stems)
   const selectedId = useStemsStore((s) => s.selectedId)
+  const hasSelection = stems.some((s) => s.id === selectedId)
   const restoreMix = useStemsStore((s) => s.restoreMix)
   const changed = stems.some((s) => s.muted || s.solo)
 
   return (
-    <section aria-labelledby="stems-heading" className="glass pointer-events-auto flex max-h-full w-72 flex-col rounded-2xl p-3">
+    <section aria-labelledby="stems-heading" className="glass pointer-events-auto flex min-h-[9rem] w-72 shrink flex-col rounded-2xl p-3">
       <div className="mb-2 flex items-center justify-between">
         <h2 id="stems-heading" className="text-xs font-semibold uppercase tracking-[0.16em] text-white/70">
           Instruments
@@ -102,13 +103,13 @@ export function StemPanel() {
       {stems.length === 0 ? (
         <p className="text-sm text-white/60">Upload a song or start the demo to see its instruments here.</p>
       ) : (
-        <ul className="-mx-1 flex flex-col gap-1 overflow-y-auto pr-1" aria-label="Available instruments">
+        <ul className="-mx-1 flex min-h-0 flex-col gap-0.5 overflow-y-auto pr-1" aria-label="Available instruments">
           {stems.map((stem, i) => (
             <StemRow key={stem.id} stem={stem} index={i} audible={isAudible(stem, stems)} selected={selectedId === stem.id} />
           ))}
         </ul>
       )}
-      <p className="mt-3 border-t border-white/10 pt-2 text-[0.7rem] leading-relaxed text-white/55">
+      <p className="mt-2 border-t border-white/10 pt-2 text-[0.7rem] leading-relaxed text-white/55" hidden={hasSelection}>
         <strong className="text-white/75">S</strong>olo and <strong className="text-white/75">M</strong>ute change what you{' '}
         <em>hear</em>. The eye only shows or hides the <em>visual</em>. Click a name or a shape to select it.
       </p>

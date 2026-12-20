@@ -39,6 +39,7 @@ function Slider({
         step={step}
         value={value}
         aria-valuetext={format(value)}
+        data-testid={`setting-${setting}`}
         style={{ ['--fill' as string]: `${fill}%` }}
         onChange={(e) => update({ [setting]: Number(e.target.value) } as Partial<VisualSettings>)}
       />

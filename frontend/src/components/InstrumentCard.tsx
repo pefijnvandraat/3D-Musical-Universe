@@ -13,7 +13,7 @@ import { CameraIcon, CloseIcon, EyeIcon, EyeOffIcon } from './icons'
 function Bar({ label, barRef, color }: { label: string; barRef: React.RefObject<HTMLSpanElement | null>; color: string }) {
   return (
     <div className="flex items-center gap-2 text-[0.7rem] text-white/65">
-      <span className="w-14">{label}</span>
+      <span className="w-9">{label}</span>
       <div className="meter flex-1" aria-hidden="true">
         <span ref={barRef} style={{ background: color }} />
       </div>
@@ -71,60 +71,60 @@ export function InstrumentCard() {
   return (
     <section
       aria-labelledby="instrument-card-title"
-      className="glass pointer-events-auto w-72 rounded-2xl p-3"
+      className="glass pointer-events-auto w-72 shrink-0 rounded-2xl p-3"
       data-testid="instrument-card"
     >
       <div className="flex items-start justify-between gap-2">
-        <div>
+        <div className="min-w-0">
           <h2 id="instrument-card-title" className="flex items-center gap-2 text-base font-semibold text-white">
             <span aria-hidden="true" className="h-3 w-3 rounded-full" style={{ background: palette.primary, boxShadow: `0 0 12px ${palette.primary}` }} />
             {stem.label}
           </h2>
-          <p className="text-[0.72rem] text-white/60">{definition.visual}</p>
+          <p className="truncate text-[0.72rem] text-white/60">{definition.visual}</p>
         </div>
+        <span
+          ref={onsetRef}
+          aria-hidden="true"
+          title="Lights up on hits and note starts"
+          className="mt-1.5 ml-auto h-2.5 w-2.5 shrink-0 rounded-full"
+          style={{ background: palette.accent, opacity: 0.25 }}
+        />
         <button type="button" className="icon-btn" onClick={() => select(null)} aria-label="Close instrument details">
           <CloseIcon />
         </button>
       </div>
 
-      <div className="mt-3 flex flex-col gap-1.5" aria-hidden="true">
+      <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1" aria-hidden="true">
         <Bar label="Level" barRef={levelRef} color={palette.primary} />
         <Bar label="Low" barRef={lowRef} color={palette.secondary} />
         <Bar label="Mid" barRef={midRef} color={palette.primary} />
         <Bar label="High" barRef={highRef} color={palette.accent} />
-        <div className="flex items-center gap-2 text-[0.7rem] text-white/65">
-          <span className="w-14">Hits</span>
-          <span ref={onsetRef} className="h-2.5 w-2.5 rounded-full" style={{ background: palette.accent, opacity: 0.25 }} />
-        </div>
       </div>
-      <p className="mt-2 text-[0.72rem] text-white/70">
-        Pitch: <span ref={pitchRef}>-</span>
+      <p className="mt-1.5 text-[0.7rem] text-white/70" title="Pitch is an approximate estimate, not a note transcription.">
+        Pitch (estimate): <span ref={pitchRef}>-</span>
       </p>
-      <p className="text-[0.65rem] text-white/45">Pitch is an approximate estimate, not a note transcription.</p>
 
-      <div className="mt-3 rounded-xl bg-white/5 p-2">
-        <p className="mb-1.5 text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-white/55">
-          Audio {audible ? '' : '- currently silent'}
+      <div className="mt-2 rounded-xl bg-white/5 p-2">
+        <p className="mb-1 text-[0.62rem] font-semibold uppercase tracking-[0.14em] text-white/55">
+          What you hear{audible ? '' : ' - currently silent'}
         </p>
         <div className="flex gap-1.5">
-          <button type="button" className="btn flex-1" aria-pressed={stem.solo} onClick={() => toggleSolo(stem.id)}>
-            {stem.solo ? 'Unsolo' : 'Solo'}
+          <button type="button" className="btn is-solo flex-1 py-1 text-xs" aria-pressed={stem.solo} onClick={() => toggleSolo(stem.id)}>
+            Solo
           </button>
-          <button type="button" className="btn flex-1" aria-pressed={stem.muted} onClick={() => toggleMute(stem.id)}>
-            {stem.muted ? 'Unmute' : 'Mute'}
+          <button type="button" className="btn is-mute flex-1 py-1 text-xs" aria-pressed={stem.muted} onClick={() => toggleMute(stem.id)}>
+            Mute
           </button>
-          <button type="button" className="btn flex-1" onClick={restoreMix} disabled={!anyChange}>
+          <button type="button" className="btn flex-1 py-1 text-xs" onClick={restoreMix} disabled={!anyChange}>
             Full mix
           </button>
         </div>
-      </div>
-      <div className="mt-2 rounded-xl bg-white/5 p-2">
-        <p className="mb-1.5 text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-white/55">Visual</p>
+        <p className="mt-2 mb-1 text-[0.62rem] font-semibold uppercase tracking-[0.14em] text-white/55">What you see</p>
         <div className="flex gap-1.5">
-          <button type="button" className="btn flex-1" onClick={() => requestFocus()}>
+          <button type="button" className="btn flex-1 py-1 text-xs" onClick={() => requestFocus()}>
             <CameraIcon /> Focus
           </button>
-          <button type="button" className="btn flex-1" aria-pressed={!stem.visible} onClick={() => toggleVisible(stem.id)}>
+          <button type="button" className="btn flex-1 py-1 text-xs" onClick={() => toggleVisible(stem.id)}>
             {stem.visible ? <EyeOffIcon /> : <EyeIcon />} {stem.visible ? 'Hide' : 'Show'}
           </button>
         </div>

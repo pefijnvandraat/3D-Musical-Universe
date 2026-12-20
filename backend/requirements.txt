@@ -1,0 +1,11 @@
+# Music Universe 3D separation service.
+# CPU install:   python -m pip install -r requirements.txt
+# NVIDIA GPU:    install the CUDA build of PyTorch first (see README), then this file.
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+pydantic>=2.7,<3
+numpy>=1.26
+soundfile>=0.12.1
+torch>=2.1
+demucs==4.1.0
