@@ -26,7 +26,7 @@ export default function App() {
 
   return (
     <div className="relative h-full w-full overflow-hidden">
-      <main className="absolute inset-0" aria-label="3D music universe">
+      <main className="absolute inset-0 z-0" aria-label="3D music universe">
         <p className="sr-only">
           An interactive 3D scene. Each instrument of the loaded song is shown as its own animated shape around a central
           star. Use the Instruments panel to select, solo, mute or hide instruments with the keyboard.

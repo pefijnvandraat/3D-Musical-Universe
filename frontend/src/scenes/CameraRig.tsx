@@ -6,6 +6,7 @@ import { registerProbe } from '../app/diagnostics'
 import { useSettingsStore } from '../state/settingsStore'
 import { useStemsStore } from '../state/stemsStore'
 import { useUiStore } from '../state/uiStore'
+import { fovForAspect } from './orbitLayout'
 import { slotPositions } from './slotRegistry'
 
 export const DEFAULT_CAMERA_POSITION: [number, number, number] = [0, 17, 24.5]
@@ -67,6 +68,12 @@ export function CameraRig() {
     [camera],
   )
 
+  // Narrow or portrait windows get a wider view, so the whole ring stays visible.
+  useEffect(() => {
+    if (!(camera instanceof THREE.PerspectiveCamera)) return
+    camera.fov = fovForAspect(size.width / Math.max(1, size.height))
+    camera.updateProjectionMatrix()
+  }, [camera, size])
   // Where each instrument currently appears on screen (CSS pixels), for tests and diagnostics.
   useEffect(
     () =>

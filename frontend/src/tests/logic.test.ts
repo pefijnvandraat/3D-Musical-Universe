@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { titleFromFileName, validateAudioFile } from '../audio/fileValidation'
-import { minimumSeparation, orbitPosition, orbitRadiusFor } from '../scenes/orbitLayout'
+import { fovForAspect, minimumSeparation, orbitPosition, orbitRadiusFor } from '../scenes/orbitLayout'
 import { nextQuality } from '../scenes/PerformanceGovernor'
 import { isAudible, useStemsStore } from '../state/stemsStore'
 import { useSettingsStore } from '../state/settingsStore'
+import { initialPanels } from '../state/uiStore'
 import { PRESETS } from '../scenes/presets'
 
 describe('file validation', () => {
@@ -65,6 +66,20 @@ describe('orbital layout', () => {
     const loud = orbitPosition(2, 6, 0, 1)
     expect(Math.hypot(loud[0], loud[2])).toBeLessThan(Math.hypot(quiet[0], quiet[2]))
     expect(loud[1]).toBeGreaterThan(quiet[1])
+  })
+
+  it('widens the view for narrow windows so the horizontal view stays the same', () => {
+    expect(fovForAspect(1.6)).toBe(50)
+    expect(fovForAspect(2.2)).toBe(50)
+    const horizontal = (fov: number, aspect: number) => Math.atan(Math.tan((fov * Math.PI) / 360) * aspect)
+    expect(horizontal(fovForAspect(1.2), 1.2)).toBeCloseTo(horizontal(50, 1.6), 6)
+    expect(fovForAspect(0.3)).toBe(80)
+  })
+
+  it('starts narrow windows with the side panels closed', () => {
+    expect(initialPanels(1440)).toEqual({ left: true, right: true })
+    expect(initialPanels(1000)).toEqual({ left: true, right: false })
+    expect(initialPanels(720)).toEqual({ left: false, right: false })
   })
 })
 

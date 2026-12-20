@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { engine, expectAlignedStart, features, openApp, probe, setRange, startDemo } from './helpers'
+import { engine, expectAlignedStart, features, openApp, probe, setRange, startDemo, type StemFeatures } from './helpers'
 
 interface PerfInfo {
   fps: number
@@ -53,11 +53,41 @@ async function seekTo(page: Page, seconds: number) {
   await setRange(page, 'timeline', seconds)
 }
 
-async function levelsAfter(page: Page, seconds: number, waitMs = 1800) {
-  await seekTo(page, seconds)
-  await page.waitForTimeout(waitMs)
-  const f = await features(page)
-  return Object.fromEntries(Object.entries(f.stems).map(([id, s]) => [id, s.level])) as Record<string, number>
+interface SectionLevels {
+  max: Record<string, number>
+  first: Record<string, StemFeatures>
+  last: Record<string, StemFeatures>
+  readings: number
+}
+
+/**
+ * Seeks into a demo section and reads the stem levels until playback reaches
+ * `stopAt`. Each reading is placed on the song timeline (audio clock minus the
+ * age of the analysis frame) and only counts once the previous section has had
+ * `settle` seconds of song time to fade. Software rendering can draw only a few
+ * frames per second, so one reading may fall between two drum hits or two sung
+ * notes; the highest reading shows whether a stem is active.
+ */
+async function levelsDuring(page: Page, from: number, stopAt: number, settle = 1.2): Promise<SectionLevels> {
+  await seekTo(page, from)
+  const readings: Record<string, StemFeatures>[] = []
+  for (let i = 0; i < 200; i++) {
+    const r = (await page.evaluate(() => {
+      const mu = (window as unknown as { __MU3D__: { read: (k: string) => unknown } }).__MU3D__
+      const f = mu.read('features') as { stems: unknown; ageMs: number }
+      return { now: (mu.read('engine') as { currentTime: number }).currentTime, ageMs: f.ageMs, stems: f.stems }
+    })) as { now: number; ageMs: number; stems: Record<string, StemFeatures> }
+    if (r.now >= stopAt) break
+    const songTime = r.now - r.ageMs / 1000
+    if (songTime >= from + settle) readings.push(r.stems)
+    await page.waitForTimeout(100)
+  }
+  expect(readings.length, `readings between ${from + settle} s and ${stopAt} s`).toBeGreaterThanOrEqual(3)
+  const max: Record<string, number> = {}
+  for (const stems of readings) {
+    for (const [id, s] of Object.entries(stems)) max[id] = Math.max(max[id] ?? 0, s.level)
+  }
+  return { max, first: readings[0], last: readings[readings.length - 1], readings: readings.length }
 }
 
 test.describe('Music Universe 3D', () => {
@@ -122,28 +152,33 @@ test.describe('Music Universe 3D', () => {
 
   test('each instrument reacts only to its own stem', async ({ page }) => {
     await startDemo(page)
-    // Intro (0-4 s): only strings and piano play.
-    const intro = await levelsAfter(page, 0.5)
+    // Intro (0-4 s): only strings and piano play. Nothing played before, so a short settle is enough.
+    const intro = await levelsDuring(page, 0.3, 3.85, 0.5)
     // Breakdown (20-24 s): only vocals and piano play.
-    const breakdown = await levelsAfter(page, 20.4)
+    const breakdown = await levelsDuring(page, 20.1, 23.85)
     // Groove (4-12 s): strings, piano, bass and drums play, no vocals or guitar.
-    const groove = await levelsAfter(page, 6)
-    test.info().annotations.push({ type: 'levels', description: JSON.stringify({ intro, breakdown, groove }) })
+    const groove = await levelsDuring(page, 4.6, 10)
+    test.info().annotations.push({
+      type: 'levels',
+      description: JSON.stringify({
+        intro: intro.max,
+        breakdown: breakdown.max,
+        groove: groove.max,
+        readings: [intro.readings, breakdown.readings, groove.readings],
+      }),
+    })
 
-    for (const id of ['strings', 'piano']) expect(intro[id], `${id} in intro`).toBeGreaterThan(0.2)
-    for (const id of ['vocals', 'drums', 'bass', 'guitar']) expect(intro[id], `${id} in intro`).toBeLessThan(0.05)
+    for (const id of ['strings', 'piano']) expect(intro.max[id], `${id} in intro`).toBeGreaterThan(0.2)
+    for (const id of ['vocals', 'drums', 'bass', 'guitar']) expect(intro.max[id], `${id} in intro`).toBeLessThan(0.05)
 
-    for (const id of ['vocals', 'piano']) expect(breakdown[id], `${id} in breakdown`).toBeGreaterThan(0.2)
-    for (const id of ['drums', 'bass', 'guitar', 'strings']) expect(breakdown[id], `${id} in breakdown`).toBeLessThan(0.05)
+    for (const id of ['vocals', 'piano']) expect(breakdown.max[id], `${id} in breakdown`).toBeGreaterThan(0.2)
+    for (const id of ['drums', 'bass', 'guitar', 'strings']) expect(breakdown.max[id], `${id} in breakdown`).toBeLessThan(0.05)
 
-    for (const id of ['drums', 'bass']) expect(groove[id], `${id} in groove`).toBeGreaterThan(0.2)
-    for (const id of ['vocals', 'guitar']) expect(groove[id], `${id} in groove`).toBeLessThan(0.05)
+    for (const id of ['drums', 'bass']) expect(groove.max[id], `${id} in groove`).toBeGreaterThan(0.2)
+    for (const id of ['vocals', 'guitar']) expect(groove.max[id], `${id} in groove`).toBeLessThan(0.05)
 
-    const before = (await features(page)).stems
-    await page.waitForTimeout(3000)
-    const after = (await features(page)).stems
-    expect(after.drums.onsetCount, 'drum hits are detected during the groove').toBeGreaterThan(before.drums.onsetCount)
-    expect(after.vocals.onsetCount, 'silent vocals report no hits').toBe(before.vocals.onsetCount)
+    expect(groove.last.drums.onsetCount, 'drum hits are detected during the groove').toBeGreaterThan(groove.first.drums.onsetCount)
+    expect(groove.last.vocals.onsetCount, 'silent vocals report no hits').toBe(groove.first.vocals.onsetCount)
   })
 
   test('solo and mute change what is heard; selection and visibility do not', async ({ page }) => {
@@ -374,5 +409,50 @@ test.describe('Music Universe 3D', () => {
     console.log(`[perf] ${JSON.stringify({ ...perf, history: undefined })}`)
     expect(perf.samples).toBeGreaterThan(0)
     if (perf.averageFps < 30) expect(perf.quality, 'slow machines drop to a lighter quality level').not.toBe('high')
+  })
+  test('narrow windows keep every instrument in view and labels below the panels', async ({ page }) => {
+    const width = 720
+    await page.setViewportSize({ width, height: 900 })
+    await page.route('**/api/health', (route) => route.fulfill({ status: 503, body: 'offline' }))
+    await openApp(page)
+    await expect(page.getByRole('button', { name: 'Show instruments panel' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Show visualization settings' })).toBeVisible()
+    await startDemo(page)
+    await page.waitForTimeout(1500)
+
+    const slots = await probe<Record<string, { x: number; y: number; visible: boolean }>>(page, 'slots')
+    expect(Object.keys(slots)).toHaveLength(6)
+    for (const [id, s] of Object.entries(slots)) {
+      expect(s.visible, `${id} is on screen`).toBe(true)
+      expect(s.x, `${id} is not at the left edge`).toBeGreaterThan(width * 0.1)
+      expect(s.x, `${id} is not at the right edge`).toBeLessThan(width * 0.9)
+    }
+
+    await page.getByRole('button', { name: 'Show instruments panel' }).click()
+    await page.getByRole('button', { name: 'Show visualization settings' }).click()
+    const result = await page.evaluate(() => {
+      const panels = Array.from(document.querySelectorAll<HTMLElement>('#left-panel .glass, #right-panel .glass'))
+      let behindPanel = 0
+      const onTop: string[] = []
+      for (const label of Array.from(document.querySelectorAll<HTMLElement>('.instrument-label'))) {
+        const r = label.getBoundingClientRect()
+        const x = r.left + r.width / 2
+        const y = r.top + r.height / 2
+        const covered = panels.some((p) => {
+          const b = p.getBoundingClientRect()
+          return x > b.left && x < b.right && y > b.top && y < b.bottom
+        })
+        if (!covered) continue
+        behindPanel++
+        // Labels ignore the mouse; let them take part in hit testing for this check only.
+        label.style.pointerEvents = 'auto'
+        const hit = document.elementFromPoint(x, y)
+        label.style.pointerEvents = ''
+        if (hit && label.contains(hit)) onTop.push(label.textContent ?? '')
+      }
+      return { behindPanel, onTop }
+    })
+    expect(result.behindPanel, 'with both panels open some labels sit under a panel').toBeGreaterThan(0)
+    expect(result.onTop, 'no label is drawn over a panel').toEqual([])
   })
 })

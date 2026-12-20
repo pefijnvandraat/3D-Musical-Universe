@@ -314,7 +314,7 @@ export function initApp(): void {
         }
       }
     }
-    return { stems: out, global: { ...analysisEngine.global } }
+    return { stems: out, global: { ...analysisEngine.global }, ageMs: performance.now() - analysisEngine.updatedAt }
   })
   registerProbe('stores', () => ({
     stems: useStemsStore.getState().stems,

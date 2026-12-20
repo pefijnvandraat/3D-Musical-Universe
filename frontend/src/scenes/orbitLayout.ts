@@ -73,3 +73,14 @@ export function minimumSeparation(count: number, rotation: number, prominences: 
   }
   return min
 }
+
+/**
+ * Vertical field of view (degrees) that keeps the whole ring in view. Windows at
+ * least as wide as `refAspect` use `baseFov`; narrower or portrait windows get a
+ * wider vertical angle so the horizontal view stays the same, up to `maxFov`.
+ */
+export function fovForAspect(aspect: number, baseFov = 50, refAspect = 1.6, maxFov = 80): number {
+  if (!(aspect > 0) || aspect >= refAspect) return baseFov
+  const half = Math.atan((Math.tan((baseFov * Math.PI) / 360) * refAspect) / aspect)
+  return Math.min(maxFov, (half * 360) / Math.PI)
+}

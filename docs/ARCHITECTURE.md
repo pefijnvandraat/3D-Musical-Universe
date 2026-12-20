@@ -80,7 +80,7 @@ source ──► analyser                          (visual analysis, taken befor
 | `activity` | Slow "is this part playing" measure that drives prominence |
 | `spectrum` | 32 log-spaced bands |
 
-All values are smoothed with separate attack and release times (fast up, slower down), so shapes react quickly to a hit and settle without jitter. Global features (overall intensity, long-term intensity, crescendo, quiet passages and climax events) are derived from all parts together and drive the central anchor, background and shockwaves.
+All values are smoothed with separate attack and release times (fast up, slower down), so shapes react quickly to a hit and settle without jitter. The smoothing runs on elapsed time, not on frame count, and one frame may advance it by up to one second, so on a slow machine drawing only a few frames per second a part that goes quiet still looks quiet on time. Global features (overall intensity, long-term intensity, crescendo, quiet passages and climax events) are derived from all parts together and drive the central anchor, background and shockwaves.
 
 Feature objects are created once and updated in place. Instrument components read them inside `useFrame` and never during React rendering, so there is no React work and no garbage per frame.
 
@@ -116,6 +116,7 @@ The scene (`scenes/InstrumentLayer.tsx` and `InstrumentSlot.tsx`) asks the regis
 - The central anchor and background react to the whole song. A detected climax sends a shockwave ring through the scene. Quiet passages calm the background.
 - Presets (`scenes/presets.ts`) set the environment (galaxy, neon grid, crystal field), colour theme, glow and animation strength. Switching presets only changes materials and settings. Playback is not touched.
 - Camera: Drei `OrbitControls` (rotate, zoom, pan, optional automatic orbit), with an animated *Reset camera* and *Focus* on the selected part.
+- Narrow or portrait windows: the vertical viewing angle widens (`fovForAspect`, up to 80 degrees) so the horizontal view matches a 16:10 window and the whole ring stays visible. The settings panel starts closed below 1100 px and both side panels below 760 px. Instrument labels live inside the 3D area's own stacking layer, so open panels always cover them.
 
 ### Adaptive quality
 

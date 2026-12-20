@@ -10,6 +10,7 @@ import {
   hzToNote,
   linearToDb,
 } from '../audio/analysis/dsp'
+import { AnalysisEngine } from '../audio/analysis/AnalysisEngine'
 import { SpectrumAnalyzer } from '../audio/analysis/fft'
 import { OnsetDetector } from '../audio/analysis/OnsetDetector'
 import { decimateByTwo, detectPitchYin } from '../audio/analysis/yin'
@@ -127,5 +128,35 @@ describe('feature extractor', () => {
     expect(Math.abs((during?.pitchHz ?? 0) - 220)).toBeLessThan(3)
     expect(justAfter?.level).toBeGreaterThan(0.1)
     expect(later?.level).toBeLessThan(0.05)
+  })
+})
+
+describe('analysis engine', () => {
+  it('keeps pace with the audio when frames are slow', () => {
+    const signal = new Float32Array(SR * 3)
+    signal.set(sine(220, 1, SR, 0.5))
+    const spectrum = new SpectrumAnalyzer(2048)
+    const time = new Float32Array(2048)
+    let position = 0
+    const analyser = {
+      fftSize: 2048,
+      getFloatFrequencyData: (out: Float32Array) => spectrum.analyse(signal, position, out, time),
+      getFloatTimeDomainData: (out: Float32Array) => out.set(time),
+    } as unknown as AnalyserNode
+    const engine = new AnalysisEngine()
+    engine.attach([{ id: 'drums', kind: 'drums', analyser }], SR)
+
+    for (let t = 1 / 60; t <= 1; t += 1 / 60) {
+      position = Math.round(t * SR)
+      engine.update(1 / 60, 1)
+    }
+    expect(engine.getFeatures('drums')?.level).toBeGreaterThan(0.7)
+
+    // 1.8 s of silence drawn at about 2 frames per second.
+    for (const t of [1.6, 2.2, 2.8]) {
+      position = Math.round(t * SR)
+      engine.update(0.6, 1)
+    }
+    expect(engine.getFeatures('drums')?.level).toBeLessThan(0.05)
   })
 })

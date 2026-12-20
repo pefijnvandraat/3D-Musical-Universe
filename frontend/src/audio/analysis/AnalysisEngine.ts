@@ -25,6 +25,12 @@ interface Entry {
 const PITCH_INTERVAL = 0.05
 
 /**
+ * Longest time one frame may advance the smoothing. Kept well above slow-device
+ * frame times so features keep pace with the audio clock at a few frames per second.
+ */
+const MAX_STEP = 1
+
+/**
  * Runs one independent analysis pipeline per stem once per animation frame and
  * derives global (whole-song) features. Spectrum data comes from native
  * AnalyserNodes; pitch estimation is offloaded to a Web Worker so it never
@@ -32,6 +38,8 @@ const PITCH_INTERVAL = 0.05
  */
 export class AnalysisEngine {
   readonly global: GlobalFeatures = createGlobalFeatures()
+  /** `performance.now()` of the latest update, so diagnostics can tell how fresh the features are. */
+  updatedAt = 0
   private entries: Entry[] = []
   private readonly byId = new Map<string, Entry>()
   private worker: Worker | null = null
@@ -80,7 +88,8 @@ export class AnalysisEngine {
 
   /** Advances all stem pipelines by one frame. `dt` is in seconds. */
   update(dt: number, sensitivity: number): void {
-    const step = Math.min(Math.max(dt, 0), 0.1)
+    this.updatedAt = performance.now()
+    const step = Math.min(Math.max(dt, 0), MAX_STEP)
     for (const e of this.entries) {
       e.analyser.getFloatFrequencyData(e.freq)
       e.analyser.getFloatTimeDomainData(e.time)

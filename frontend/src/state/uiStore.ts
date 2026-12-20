@@ -77,14 +77,21 @@ const IDLE_JOB: JobState = {
 
 let toastId = 0
 
+/** Narrow windows start with side panels closed so the scene stays visible; users can still open them. */
+export function initialPanels(width: number): { left: boolean; right: boolean } {
+  return { left: width >= 760, right: width >= 1100 }
+}
+
+const startPanels = initialPanels(typeof window === 'undefined' ? 1440 : window.innerWidth)
+
 export const useUiStore = create<UiState>()((set) => ({
   job: IDLE_JOB,
   backend: 'unknown',
   health: null,
   selectedModel: null,
   helpOpen: false,
-  leftPanelOpen: true,
-  rightPanelOpen: true,
+  leftPanelOpen: startPanels.left,
+  rightPanelOpen: startPanels.right,
   cameraResetToken: 0,
   focusToken: 0,
   quality: 'high',
