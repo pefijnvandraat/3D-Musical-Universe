@@ -15,6 +15,7 @@ export interface EngineInfo {
   duration: number
   lastStart: ScheduledStart[]
   gainTargets: Record<string, number>
+  liveBuffers: number | null
 }
 
 export interface StemFeatures {
@@ -36,14 +37,6 @@ export async function probe<T>(page: Page, name: string): Promise<T> {
 export const engine = (page: Page) => probe<EngineInfo>(page, 'engine')
 export const features = (page: Page) =>
   probe<{ stems: Record<string, StemFeatures>; global: Record<string, number> }>(page, 'features')
-
-/** Audio clock and wall clock read in the same task, for drift measurements. */
-export async function clocks(page: Page): Promise<{ audio: number; contextTime: number; wall: number }> {
-  return page.evaluate(() => {
-    const info = (window as unknown as { __MU3D__: { read: (k: string) => { currentTime: number } } }).__MU3D__.read('engine')
-    return { audio: info.currentTime, contextTime: 0, wall: performance.now() / 1000 }
-  })
-}
 
 export async function openApp(page: Page): Promise<void> {
   await page.goto('/')

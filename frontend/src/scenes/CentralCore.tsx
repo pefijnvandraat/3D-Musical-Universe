@@ -113,7 +113,7 @@ export function CentralCore() {
       w.visible = k < 1
       if (k < 1) {
         w.scale.setScalar(1 + k * 26)
-        ;(w.material as THREE.MeshBasicMaterial).opacity = (1 - k) * (1 - k) * 0.9
+        ;(w.material as THREE.MeshBasicMaterial).opacity = (1 - k) * (1 - k) * 0.6
       }
     }
     const orbit = orbitRef.current
@@ -151,7 +151,7 @@ export function CentralCore() {
         />
       </sprite>
       <mesh ref={waveRef} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
-        <ringGeometry args={[0.96, 1, 128]} />
+        <ringGeometry args={[0.985, 1, 160]} />
         <meshBasicMaterial
           color={env.coreColor}
           transparent

@@ -252,9 +252,9 @@ void main() {
   vec2 coord = vWorld.xz / 2.5 + vec2(0.0, uTime * 0.6);
   vec2 grid = abs(fract(coord - 0.5) - 0.5) / fwidth(coord);
   float line = 1.0 - min(min(grid.x, grid.y), 1.0);
-  float fade = 1.0 - smoothstep(15.0, 90.0, length(vWorld.xz));
-  float a = line * fade * (0.35 + uIntensity * 1.1);
-  gl_FragColor = vec4(uColor * a * 1.6, a);
+  float fade = 1.0 - smoothstep(12.0, 75.0, length(vWorld.xz));
+  float a = line * fade * (0.16 + uIntensity * 0.5);
+  gl_FragColor = vec4(uColor * a * 1.3, a);
 }
 `
 
@@ -308,7 +308,7 @@ void main() {
   vec3 n = normalize(cross(dFdx(vViewPos), dFdy(vViewPos)));
   float facet = 0.25 + 0.75 * abs(dot(n, normalize(vec3(0.3, 0.9, 0.4))));
   float fres = pow(1.0 - abs(dot(n, normalize(-vViewPos))), 2.0);
-  vec3 col = uColor * (facet * 0.22 + fres * 0.5) * (0.7 + uIntensity * 0.8);
+  vec3 col = uColor * (facet * 0.16 + fres * 0.38) * (0.6 + uIntensity * 0.6);
   gl_FragColor = vec4(col, 1.0);
 }
 `
@@ -322,6 +322,9 @@ function CrystalShards({ env, count }: { env: EnvironmentStyle; count: number })
         vertexShader: shardVertex,
         fragmentShader: shardFragment,
         uniforms: { uColor: colorUniform(env.shardColor), uIntensity: { value: 0 } },
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
       }),
     [],
   )
@@ -341,10 +344,11 @@ function CrystalShards({ env, count }: { env: EnvironmentStyle; count: number })
     const o = new THREE.Object3D()
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2
-      const r = 28 + Math.random() * 45
+      // Well beyond the default camera distance (~30), so shards stay in the background.
+      const r = 50 + Math.random() * 50
       o.position.set(Math.cos(a) * r, (Math.random() - 0.5) * 30, Math.sin(a) * r)
       o.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3)
-      const s = 0.8 + Math.random() * 2.8
+      const s = 0.8 + Math.random() * 1.6
       o.scale.set(s * 0.5, s * 2.2, s * 0.5)
       o.updateMatrix()
       mesh.setMatrixAt(i, o.matrix)

@@ -29,7 +29,7 @@ export function WelcomePanel() {
   return (
     <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center p-4">
       <section
-        className="glass pointer-events-auto w-full max-w-xl rounded-3xl p-6 text-center"
+        className="glass glass-strong pointer-events-auto w-full max-w-xl rounded-3xl p-6 text-center"
         aria-labelledby="welcome-title"
         data-testid="welcome"
       >

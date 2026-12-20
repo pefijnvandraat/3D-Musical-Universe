@@ -7,6 +7,7 @@ Run from the backend folder:
 from __future__ import annotations
 
 import logging
+import mimetypes
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
@@ -84,6 +85,9 @@ def create_app(settings: Settings | None = None, separator: Separator | None = N
 
     index = settings.frontend_dist / "index.html"
     if index.is_file():
+        # Some Windows registries map .js to text/plain, which browsers refuse for module scripts.
+        for ext, mime in ((".js", "text/javascript"), (".mjs", "text/javascript"), (".css", "text/css"), (".svg", "image/svg+xml")):
+            mimetypes.add_type(mime, ext)
         app.mount("/", StaticFiles(directory=settings.frontend_dist, html=True), name="frontend")
 
     return app

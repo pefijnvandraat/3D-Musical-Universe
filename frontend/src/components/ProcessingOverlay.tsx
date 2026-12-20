@@ -48,7 +48,7 @@ export function ProcessingOverlay() {
   return (
     <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center p-4">
       <section
-        className="glass pointer-events-auto w-full max-w-md rounded-2xl p-5"
+        className="glass glass-strong pointer-events-auto w-full max-w-md rounded-2xl p-5"
         aria-labelledby="processing-title"
         data-testid="processing-overlay"
       >

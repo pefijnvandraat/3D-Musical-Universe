@@ -21,7 +21,7 @@ interface CameraInfo {
   animating: boolean
 }
 
-const DEFAULT_CAMERA: [number, number, number] = [0, 13, 29.5]
+const DEFAULT_CAMERA: [number, number, number] = [0, 17, 24.5]
 
 /** A short 16-bit stereo WAV with a 220 Hz tone, built in memory. */
 function makeWav(seconds = 2, sampleRate = 44100): Buffer {
@@ -222,6 +222,31 @@ test.describe('Music Universe 3D', () => {
       .toBeLessThan(0.3)
   })
 
+  test('clicking an instrument in the 3D scene selects it without changing the audio', async ({ page }) => {
+    await startDemo(page, false)
+    await page.getByRole('button', { name: 'Hide instruments panel' }).click()
+    await page.getByRole('button', { name: 'Hide visualization settings' }).click()
+    await page.waitForTimeout(1500)
+    const slots = await probe<Record<string, { x: number; y: number; visible: boolean }>>(page, 'slots')
+    const target = slots.bass
+    expect(target.visible).toBe(true)
+    await page.mouse.click(target.x, target.y)
+    await expect.poll(async () => (await probe<{ selectedId: string | null }>(page, 'stores')).selectedId).toBe('bass')
+    expect((await engine(page)).gainTargets.bass).toBe(1)
+    // Clicking empty space clears the selection.
+    await page.mouse.click(640, 140)
+    await expect.poll(async () => (await probe<{ selectedId: string | null }>(page, 'stores')).selectedId).toBeNull()
+  })
+
+  test('full screen can be switched on and off', async ({ page }) => {
+    const button = page.getByRole('button', { name: 'Enter full screen' })
+    await button.click()
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement !== null)).toBe(true)
+    await expect(page.getByRole('button', { name: 'Exit full screen' })).toHaveAttribute('aria-pressed', 'true')
+    await page.getByRole('button', { name: 'Exit full screen' }).click()
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true)
+  })
+
   test('switching presets does not interrupt playback', async ({ page }) => {
     await startDemo(page)
     const started = (await engine(page)).lastStart[0].when
@@ -299,6 +324,18 @@ test.describe('Music Universe 3D', () => {
       history.push(await snapshot())
     }
     test.info().annotations.push({ type: 'resources', description: JSON.stringify(history) })
+
+    // Decoded audio of earlier songs is really freed: after garbage collection only
+    // the six buffers of the current demo are still alive.
+    const cdp = await page.context().newCDPSession(page)
+    let live = Infinity
+    for (let i = 0; i < 10 && live > 6; i++) {
+      await cdp.send('HeapProfiler.collectGarbage')
+      await page.waitForTimeout(300)
+      live = (await engine(page)).liveBuffers ?? 0
+    }
+    test.info().annotations.push({ type: 'audio buffers', description: `live after GC: ${live} (8 songs loaded in total)` })
+    expect(live).toBe(6)
     const last = history[history.length - 1]
     expect(last.stems).toBe(6)
     expect(last.sources).toBe(6)

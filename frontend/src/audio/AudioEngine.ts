@@ -25,6 +25,8 @@ export interface EngineDebugInfo {
   duration: number
   lastStart: ScheduledStart[]
   gainTargets: Record<string, number>
+  /** Decoded audio buffers still in memory (drops only after the browser frees them). */
+  liveBuffers: number | null
 }
 
 export interface AnalyserEntry {
@@ -82,6 +84,14 @@ export class AudioEngine {
   private readonly listeners = new Set<Listener>()
   private lastStart: ScheduledStart[] = []
   private playToken = 0
+  private liveBuffers = 0
+  private readonly tracked = new WeakSet<AudioBuffer>()
+  private readonly finalizer =
+    typeof FinalizationRegistry === 'undefined'
+      ? null
+      : new FinalizationRegistry<number>(() => {
+          this.liveBuffers--
+        })
 
   constructor(
     private readonly contextFactory: () => AudioContext = () => new AudioContext({ latencyHint: 'interactive' }),
@@ -131,6 +141,7 @@ export class AudioEngine {
     if (stems.length === 0) return
     const ctx = this.context
     for (const s of stems) {
+      this.track(s.buffer)
       const gain = ctx.createGain()
       gain.connect(this.master as GainNode)
       const analyser = ctx.createAnalyser()
@@ -258,7 +269,15 @@ export class AudioEngine {
       duration: this.durationSec,
       lastStart: this.lastStart.map((s) => ({ ...s })),
       gainTargets,
+      liveBuffers: this.finalizer ? this.liveBuffers : null,
     }
+  }
+
+  private track(buffer: AudioBuffer): void {
+    if (!this.finalizer || typeof buffer !== 'object' || this.tracked.has(buffer)) return
+    this.tracked.add(buffer)
+    this.liveBuffers++
+    this.finalizer.register(buffer, 0)
   }
 
   async dispose(): Promise<void> {

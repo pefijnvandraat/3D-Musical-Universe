@@ -32,6 +32,11 @@ body,
     box-shadow: 0 10px 40px rgb(0 0 0 / 0.35);
   }
 
+  /* Text-heavy dialogs in the middle of the scene: keep the bright centre from showing through. */
+  .glass-strong {
+    background: rgb(15 12 35 / 0.85);
+  }
+
   .btn {
     display: inline-flex;
     align-items: center;

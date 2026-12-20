@@ -225,3 +225,18 @@ def test_non_ascii_file_names_are_handled(client: TestClient, tmp_path: Path) ->
     track = wait_for(client, upload(client, path).json()["id"])
     assert track["status"] == "completed"
     assert track["title"] == "Café – Ünïcödé 日本"
+
+
+def test_serves_built_web_app_with_module_script_type(settings, fake: FakeSeparator, tmp_path: Path) -> None:
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<!doctype html><title>Music Universe 3D</title>", encoding="utf-8")
+    (dist / "assets" / "app.js").write_text("export {}", encoding="utf-8")
+    app = create_app(replace(settings, frontend_dist=dist), separator=fake)
+    with TestClient(app) as c:
+        page = c.get("/")
+        assert page.status_code == 200 and "Music Universe 3D" in page.text
+        script = c.get("/assets/app.js")
+        assert script.status_code == 200
+        assert script.headers["content-type"].startswith("text/javascript")
+        assert c.get("/api/health").json()["status"] == "ok"

@@ -8,7 +8,7 @@ import { useStemsStore } from '../state/stemsStore'
 import { useUiStore } from '../state/uiStore'
 import { slotPositions } from './slotRegistry'
 
-export const DEFAULT_CAMERA_POSITION: [number, number, number] = [0, 13, 29.5]
+export const DEFAULT_CAMERA_POSITION: [number, number, number] = [0, 17, 24.5]
 const DEFAULT_POS = new THREE.Vector3(...DEFAULT_CAMERA_POSITION)
 const ORIGIN = new THREE.Vector3()
 
@@ -16,6 +16,7 @@ const ORIGIN = new THREE.Vector3()
 export function CameraRig() {
   const controls = useRef<ComponentRef<typeof OrbitControls>>(null)
   const camera = useThree((s) => s.camera)
+  const size = useThree((s) => s.size)
   const cameraSpeed = useSettingsStore((s) => s.cameraSpeed)
   const autoOrbit = useSettingsStore((s) => s.autoOrbit)
   const resetToken = useUiStore((s) => s.cameraResetToken)
@@ -64,6 +65,25 @@ export function CameraRig() {
         }
       }),
     [camera],
+  )
+
+  // Where each instrument currently appears on screen (CSS pixels), for tests and diagnostics.
+  useEffect(
+    () =>
+      registerProbe('slots', () => {
+        const out: Record<string, { x: number; y: number; visible: boolean }> = {}
+        const v = new THREE.Vector3()
+        for (const [id, p] of slotPositions) {
+          v.copy(p).project(camera)
+          out[id] = {
+            x: size.left + ((v.x + 1) / 2) * size.width,
+            y: size.top + ((1 - v.y) / 2) * size.height,
+            visible: v.z < 1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1,
+          }
+        }
+        return out
+      }),
+    [camera, size],
   )
 
   useFrame((_, dt) => {
