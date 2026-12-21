@@ -9,6 +9,7 @@ const SHORTCUTS: [string, string][] = [
   ['S / M', 'Solo or mute the selected instrument'],
   ['Esc', 'Clear the selection'],
   ['R', 'Reset the camera'],
+  ['V', 'Switch between Universe and Soundstage'],
   ['F', 'Full screen'],
   ['H', 'Open or close this help'],
 ]
@@ -68,6 +69,14 @@ export function HelpDialog() {
         Only parts the AI actually separated are shown. Guitar and piano need the 6-part model; if one of them is too faint
         to separate reliably it stays inside "Other instruments". Pitch readings are estimates.
       </p>
+
+      <h3 className="mt-4 font-semibold text-white">Soundstage view</h3>
+      <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
+        <li>Choose <strong>Soundstage</strong> at the top (or press V) to see where each part sits in the stereo picture. It only analyses the sound; it never changes the mix.</li>
+        <li><strong>Left to right</strong> is the measured stereo position. <strong>Bottom to top</strong> is frequency, from 20 Hz to 22 kHz. Brighter and larger means louder; wider shapes mean a wider stereo sound.</li>
+        <li><strong>Front to back</strong> is an <em>estimate</em> from stereo spread, reverb build-up after notes start, and fade speed. A finished stereo file does not reveal the original reverb or dry/wet settings, so the confidence never goes above medium. Long shapes along the depth axis mean an uncertain estimate.</li>
+        <li>Mono files, parts with identical left and right, and mixtures such as "Other instruments" are marked in the Soundstage panel. Its table lists the same information as text.</li>
+      </ul>
 
       <h3 className="mt-4 font-semibold text-white">Moving around</h3>
       <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">

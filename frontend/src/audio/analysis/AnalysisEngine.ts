@@ -1,12 +1,38 @@
 import { createGlobalFeatures, PITCHED_KINDS, type AudioFeatures, type GlobalFeatures, type StemKind } from '../types'
+import type { StereoTap } from '../AudioEngine'
 import { clamp01, follow } from './dsp'
 import { FeatureExtractor } from './FeatureExtractor'
 import type { PitchRequest, PitchResponse } from './pitch.worker'
+import {
+  DEFAULT_STAGE_RESPONSE,
+  SOUNDSTAGE_STEP,
+  StereoFieldExtractor,
+  type SoundstageBandLayout,
+  type SoundstageFeatures,
+  type StereoFrame,
+} from './soundstage'
 
 export interface AnalysisSource {
   id: string
   kind: StemKind
   analyser: AnalyserNode
+  /** Stereo analysers for the Soundstage view. */
+  stage?: StereoTap
+}
+
+interface StageEntry {
+  tap: StereoTap
+  extractor: StereoFieldExtractor
+  /** Seconds of playback since this stem's last Soundstage step. */
+  pending: number
+  frame: StereoFrame & {
+    leftDb: Float32Array<ArrayBuffer>
+    rightDb: Float32Array<ArrayBuffer> | null
+    sideDb: Float32Array<ArrayBuffer> | null
+    leftTime: Float32Array<ArrayBuffer>
+    rightTime: Float32Array<ArrayBuffer> | null
+    sideTime: Float32Array<ArrayBuffer> | null
+  }
 }
 
 interface Entry {
@@ -19,6 +45,7 @@ interface Entry {
   pitched: boolean
   pitchPending: boolean
   pitchTimer: number
+  stage: StageEntry | null
 }
 
 /** Seconds between pitch requests per stem (pitch runs in a Web Worker). */
@@ -31,6 +58,15 @@ const PITCH_INTERVAL = 0.05
 const MAX_STEP = 1
 
 /**
+ * Main-thread time the Soundstage may use per frame. Each stem reads three
+ * 8192-point spectra, so at high frame rates the stems take turns (round robin)
+ * instead of all running in the same frame. When frames are far apart (slow
+ * devices) the budget grows with the frame time, so every stem still updates.
+ */
+const STAGE_BUDGET_MS = 3
+const STAGE_BUDGET_SHARE = 0.15
+
+/**
  * Runs one independent analysis pipeline per stem once per animation frame and
  * derives global (whole-song) features. Spectrum data comes from native
  * AnalyserNodes; pitch estimation is offloaded to a Web Worker so it never
@@ -40,6 +76,18 @@ export class AnalysisEngine {
   readonly global: GlobalFeatures = createGlobalFeatures()
   /** `performance.now()` of the latest update, so diagnostics can tell how fresh the features are. */
   updatedAt = 0
+  /** `performance.now()` of the latest Soundstage step. */
+  stageUpdatedAt = 0
+  /** Main-thread time of recent Soundstage frames (ms): reading the analysers, the extractor maths, and stems updated per frame. */
+  readonly stageCost = { readMs: 0, mathMs: 0, stemsPerFrame: 0, frames: 0 }
+  /**
+   * The Soundstage analysis only runs while its view is shown and the music
+   * plays; while paused, the last picture stays for inspection.
+   */
+  stageActive = false
+  stagePlaying = false
+  stageResponse = DEFAULT_STAGE_RESPONSE
+  private stageCursor = 0
   private entries: Entry[] = []
   private readonly byId = new Map<string, Entry>()
   private worker: Worker | null = null
@@ -64,6 +112,7 @@ export class AnalysisEngine {
         pitched: PITCHED_KINDS.has(s.kind),
         pitchPending: false,
         pitchTimer: 0,
+        stage: s.stage ? createStageEntry(s.stage, s.kind, sampleRate) : null,
       }
       this.entries.push(entry)
       this.byId.set(s.id, entry)
@@ -76,6 +125,7 @@ export class AnalysisEngine {
     Object.assign(this.global, createGlobalFeatures())
     this.midIntensity = 0
     this.sinceClimax = 99
+    this.stageCursor = 0
   }
 
   get stemIds(): string[] {
@@ -84,6 +134,17 @@ export class AnalysisEngine {
 
   getFeatures(id: string): AudioFeatures | undefined {
     return this.byId.get(id)?.extractor.features
+  }
+
+  /** Soundstage features of a stem (stereo position, width, depth estimate). */
+  getStage(id: string): SoundstageFeatures | undefined {
+    return this.byId.get(id)?.stage?.extractor.features
+  }
+
+  /** Frequency bands shared by every stem's Soundstage analysis. */
+  get stageLayout(): SoundstageBandLayout | null {
+    for (const e of this.entries) if (e.stage) return e.stage.extractor.layout
+    return null
   }
 
   /** Advances all stem pipelines by one frame. `dt` is in seconds. */
@@ -97,6 +158,55 @@ export class AnalysisEngine {
       if (e.pitched) this.maybeRequestPitch(e, step)
     }
     this.updateGlobal(step)
+    if (this.stageActive && this.stagePlaying) {
+      for (const e of this.entries) if (e.stage) e.stage.pending += step
+      this.updateStage(sensitivity, Math.max(STAGE_BUDGET_MS, step * 1000 * STAGE_BUDGET_SHARE))
+    }
+  }
+
+  /**
+   * Gives stems whose last Soundstage step is at least SOUNDSTAGE_STEP ago a
+   * new step, in turn, until this frame's time budget is used. Each stem keeps
+   * its own elapsed time, so its smoothing stays correct when it waits a frame.
+   */
+  private updateStage(sensitivity: number, budgetMs: number): void {
+    const t0 = performance.now()
+    const options = { sensitivity, response: this.stageResponse }
+    const n = this.entries.length
+    let readMs = 0
+    let done = 0
+    let next = this.stageCursor
+    for (let i = 0; i < n; i++) {
+      const index = (this.stageCursor + i) % n
+      const s = this.entries[index].stage
+      if (!s || s.pending < SOUNDSTAGE_STEP) continue
+      if (done > 0 && performance.now() - t0 >= budgetMs) break
+      const { tap, frame } = s
+      const r0 = performance.now()
+      tap.left.getFloatFrequencyData(frame.leftDb)
+      tap.left.getFloatTimeDomainData(frame.leftTime)
+      if (tap.right && tap.side && frame.rightDb && frame.sideDb && frame.rightTime && frame.sideTime) {
+        tap.right.getFloatFrequencyData(frame.rightDb)
+        tap.right.getFloatTimeDomainData(frame.rightTime)
+        tap.side.getFloatFrequencyData(frame.sideDb)
+        tap.side.getFloatTimeDomainData(frame.sideTime)
+      }
+      readMs += performance.now() - r0
+      s.extractor.process(frame, Math.min(s.pending, MAX_STEP), this.entries[index].extractor.features, options)
+      s.pending = 0
+      done++
+      next = (index + 1) % n
+    }
+    this.stageCursor = next
+    if (done === 0) return
+    this.stageUpdatedAt = performance.now()
+    const total = this.stageUpdatedAt - t0
+    const c = this.stageCost
+    const k = c.frames === 0 ? 1 : 0.05
+    c.readMs += (readMs - c.readMs) * k
+    c.mathMs += (total - readMs - c.mathMs) * k
+    c.stemsPerFrame += (done - c.stemsPerFrame) * k
+    c.frames++
   }
 
   private updateGlobal(dt: number): void {
@@ -182,5 +292,23 @@ export class AnalysisEngine {
     this.detach()
     this.worker?.terminate()
     this.worker = null
+  }
+}
+
+function createStageEntry(tap: StereoTap, kind: StemKind, sampleRate: number): StageEntry {
+  const fftSize = tap.left.fftSize
+  const stereo = tap.channels >= 2
+  return {
+    tap,
+    extractor: new StereoFieldExtractor(sampleRate, fftSize, tap.channels, kind),
+    pending: 0,
+    frame: {
+      leftDb: new Float32Array(fftSize / 2),
+      rightDb: stereo ? new Float32Array(fftSize / 2) : null,
+      sideDb: stereo ? new Float32Array(fftSize / 2) : null,
+      leftTime: new Float32Array(fftSize),
+      rightTime: stereo ? new Float32Array(fftSize) : null,
+      sideTime: stereo ? new Float32Array(fftSize) : null,
+    },
   }
 }

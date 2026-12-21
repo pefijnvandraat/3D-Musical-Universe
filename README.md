@@ -26,10 +26,59 @@ Music Universe 3D turns a song into a living 3D galaxy. You upload a music file.
 - **Focus on one instrument.** Click a shape or a name to select it. A card shows what you hear (loudness, low/mid/high sound, hits, approximate pitch) and what you see. *Solo* and *Mute* change what you hear. *Show/Hide* only changes what you see. *Restore full mix* brings everything back.
 - **Change the look while the music plays.** Three presets (Cosmic Symphony, Neon Energy and Harmonic Crystal) and sliders for particle density, animation strength, glow, camera speed, sensitivity, colour theme and scene detail.
 - **Try it without the AI.** The *Demo signals* button plays a generated 32-second test piece with six separate parts. It is meant for checking how each shape responds. It does not replace AI separation of real music.
+- **See where each part sits in the mix.** The *Soundstage* view places every part by its stereo position, its frequency range and an estimated depth. See [Soundstage view](#soundstage-view).
 
 | Separation in progress | Instrument selected | Harmonic Crystal preset |
 |---|---|---|
 | ![Separation progress with time estimate](docs/images/processing.png) | ![Bass selected, with its activity card](docs/images/instrument-selected.png) | ![Harmonic Crystal preset](docs/images/preset-crystal.png) |
+
+## Soundstage view
+
+Switch the top bar from *Universe* to *Soundstage*, or press `V`, to see where each part sits in the stereo picture. Only the picture changes. The music keeps playing exactly as before, and solo, mute and volume stay as they are.
+
+![A real song in the Soundstage view: each separated part placed by stereo position, frequency and estimated depth](docs/images/soundstage-after.png)
+
+| Top view (stage plot) | Narrow window (720 px) |
+|---|---|
+| ![The same song seen from above: left/right against front/back](docs/images/soundstage-top.png) | ![The Soundstage in a 720-pixel-wide window, with the side panels folded away](docs/images/soundstage-narrow.png) |
+
+| Direction | What it shows | How it is known |
+|---|---|---|
+| Left to right | Stereo position: how much louder the part is in the left or the right channel | Measured |
+| Bottom to top | Frequency, from 20 Hz at the floor to 22 kHz at the top, on a log scale like a piano keyboard | Measured |
+| Size and brightness | Loudness in each of 28 frequency bands. Wider shapes have a wider stereo image. | Measured |
+| Front to back | Depth: whether a part sounds close and direct, or further away and surrounded by reverb | **Estimate** |
+
+**How the depth estimate works.** It combines three clues found in the sound itself:
+
+- *Diffuse sound*: left and right differ in a way that panning alone cannot explain. Reverb does this.
+- *Reverb build-up*: right after a note starts, left and right are more alike than a moment later, because reverb arrives after the direct sound.
+- *Fade speed*: how quickly notes die away. Slow fades suggest reverb.
+
+Each part gets a confidence level. *Medium* needs at least two clues on a separated stereo part. *Low* means one clue only, or a part that is a mixture (*Other instruments*, the whole song) or a mono file. *No estimate* means there is no usable clue yet. Parts with identical left and right channels, as many drum and bass parts have, lose the two stereo clues, so they get at most a low-confidence estimate from fade speed.
+
+**What the estimate cannot tell you.** A finished stereo file does not reveal the original reverb settings or the dry/wet balance of the mix. Wide recordings and long natural decays can look further back than they were recorded. Use the depth as a listening hint, not as a measurement of the mixing session.
+
+The *Limits of the evidence* list says, for each part, why a reading is limited: a mono file, identical channels, a mixture of instruments, left and right partly cancelling each other, or not enough sound heard yet.
+
+Controls in the settings panel, all without changing the audio:
+
+- *Perspective*: **Front** (the listener's view), **Top** (a stage plot of left/right against front/back) and **Side** (front/back against frequency). You can still drag, zoom and pan.
+- *Depth (estimate)*: show or hide the depth axis.
+- *Grid and axis labels*: show or hide the grid and labels.
+- *Response time* (0.15 to 3 seconds): how quickly position and width follow the music. Longer is steadier.
+
+Screen reader and keyboard users get the same information as a table in the Soundstage panel. The table scrolls with the keyboard, updates twice a second and is deliberately not announced on every change.
+
+The demo song is now rendered in stereo with known placement, so the Soundstage can be checked against a known answer:
+
+| Demo part | Placed at | Soundstage reading in the browser (Full band section) |
+|---|---|---|
+| Vocals | centre, close, a little reverb | centre, front, medium confidence |
+| Guitar | 60% left, dry | left 60%, front |
+| Piano | 60% right, medium reverb | right 37 to 49% (reverb pulls the measured position towards the centre), front to middle |
+| Strings | centre, large reverb | centre, wide, back, low confidence |
+| Drums, bass | centre, identical left and right | exact centre, no width; *No estimate* or a low-confidence depth from fade speed only |
 
 ## Quick start on Windows
 
@@ -211,6 +260,8 @@ What the tests check:
 | Solo and mute | `frontend\src\tests\audioEngine.test.ts`, `frontend\e2e\app.spec.ts` |
 | Each shape reacts only to its own part | `frontend\src\tests\instrumentResponse.test.ts`, `frontend\e2e\app.spec.ts` |
 | Camera, selection by clicking in 3D, presets, settings, full screen, help | `frontend\e2e\app.spec.ts` |
+| Soundstage: stereo position, width, frequency bands and depth clues on generated stereo test signals; analysers read slightly apart; camera framing; parts taking turns without losing time | `frontend\src\tests\soundstage.test.ts`, `frontend\src\tests\dsp.test.ts` |
+| Soundstage in the browser: switching views never touches playback, demo parts land where they were placed, mono and identical-channel files are reported honestly, perspectives and settings, narrow windows, no GPU leaks | `frontend\e2e\soundstage.spec.ts` |
 | Memory and GPU resources are released when changing songs | `frontend\src\tests\audioEngine.test.ts`, `frontend\e2e\app.spec.ts` |
 | Real song from upload to playback | `frontend\e2e\separation.spec.ts` |
 
@@ -253,6 +304,7 @@ frontend/src/
   audio/                  audio engine, file checks, demo song, analysis (FFT, onsets, YIN pitch worker)
   instruments/            one component per instrument shape + registry
   scenes/                 canvas, camera, orbit layout, environment, effects, quality governor, presets
+    soundstage/           Soundstage view: stage layout, camera framing, per-part band clouds
   shaders/                shared GLSL and materials
   state/                  Zustand stores (player, stems, settings, UI)
   components/             interface panels and dialogs
@@ -283,6 +335,21 @@ Measured on the development machine: a virtual machine with 8 CPU threads and **
 | Audio clock against wall clock | 6.10 s against 6.12 s over a 6 s run; all parts always share one start time |
 
 The app's own work per frame is about 3 ms. On a computer with a normal graphics card it should therefore reach 60 frames per second, but this was **not measured**, because no GPU was available. Turn on *Show frame rate* in the settings to see your own numbers.
+
+### Soundstage view
+
+Measured with a real song split into five parts, on the same machine, with the Windows built-in software renderer (Microsoft Basic Render Driver) at 1280 × 800:
+
+| Measurement | Universe view | Soundstage view |
+|---|---|---|
+| Frame rate | 48 fps | 17 to 24 fps |
+| App work per frame (median) | 2.9 ms | 9 to 10 ms |
+| Reading the stereo analysers, per frame | – | about 7 ms |
+| Soundstage calculations, per frame | – | about 2 ms |
+
+- The Soundstage reads three detailed spectra (left, right and the difference) for every part. To keep frames short, the parts take turns: each frame spends about 3 ms on these reads, or up to 15% of the frame time on slow devices. Each part's position is updated up to 30 times per second, and the smoothing uses the real time since that part's last update, so taking turns does not change the result. Before this change the reads took about 18 ms per frame.
+- Most of the remaining gap comes from drawing the glowing shapes in software. Hiding them takes the Soundstage to 55 to 58 fps on this machine. Tests showed that the cost does not depend on the number of shapes, their size, the per-frame data upload or shader rebuilding, so it appears to be specific to the software renderer. Frame rates on a real graphics card were **not measured**.
+- Chrome's default test renderer (SwiftShader) is slower: about 4 fps in the Universe view and 5 fps in the Soundstage, with a median of 10 to 12 ms of app work per frame in both views.
 
 How the app stays fast:
 
@@ -319,6 +386,7 @@ How the app stays fast:
 - **Not verified here:** 60 frames per second on a real graphics card, the NVIDIA and Apple GPU paths, and browsers other than Chromium (Chrome/Edge). The development machine had no GPU.
 - **Hit detection at very low frame rates.** Analysis runs once per drawn frame. Below about 20 frames per second some very short drum hits can be missed by the visuals. The sound is not affected.
 - **Streaming services are not supported.** Spotify and similar services do not allow access to their audio. Use files you own.
+- **Soundstage depth is an estimate.** It is based on clues in the finished stereo sound and cannot recover the original reverb or dry/wet settings. Parts with identical left and right channels, mono files and mixtures (*Other instruments*, the whole song) get a low confidence or no estimate. AI separation can also leave a little reverb or bleed from other instruments in a part, which can make it look wider or further back.
 
 ## Test music
 

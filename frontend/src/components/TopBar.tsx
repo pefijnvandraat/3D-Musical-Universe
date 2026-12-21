@@ -3,9 +3,14 @@ import { loadDemo, openFile } from '../app/controller'
 import { ACCEPT_ATTRIBUTE } from '../audio/fileValidation'
 import { useFullscreen } from '../hooks/useFullscreen'
 import { useSettingsStore } from '../state/settingsStore'
-import { useUiStore } from '../state/uiStore'
+import { useUiStore, type ViewMode } from '../state/uiStore'
 import { PRESET_ORDER, PRESETS } from '../scenes/presets'
 import { CollapseIcon, ExpandIcon, HelpIcon, SparkIcon, UploadIcon } from './icons'
+
+const VIEW_OPTIONS: { id: ViewMode; name: string; description: string }[] = [
+  { id: 'universe', name: 'Universe', description: 'Each instrument as its own animated shape around a central star' },
+  { id: 'soundstage', name: 'Soundstage', description: 'Each instrument placed by stereo position, frequency and estimated depth' },
+]
 
 export function useFilePicker(): { open: () => void; input: ReactElement } {
   const ref = useRef<HTMLInputElement>(null)
@@ -39,6 +44,8 @@ export function TopBar() {
   const health = useUiStore((s) => s.health)
   const busy = useUiStore((s) => !['idle', 'ready', 'error', 'cancelled'].includes(s.job.phase))
   const setHelpOpen = useUiStore((s) => s.setHelpOpen)
+  const viewMode = useUiStore((s) => s.viewMode)
+  const setViewMode = useUiStore((s) => s.setViewMode)
   const fullscreen = useFullscreen()
 
   const backendLabel =
@@ -65,6 +72,23 @@ export function TopBar() {
           <SparkIcon /> Demo signals
         </button>
         {picker.input}
+      </div>
+
+      <div role="group" aria-label="View" className="flex items-center gap-1 rounded-xl bg-white/5 p-1" data-testid="view-switch">
+        {VIEW_OPTIONS.map((option) => (
+          <button
+            key={option.id}
+            type="button"
+            aria-pressed={viewMode === option.id}
+            title={`${option.description} (V switches views)`}
+            onClick={() => setViewMode(option.id)}
+            className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+              viewMode === option.id ? 'bg-white/20 text-white shadow' : 'text-white/70 hover:bg-white/10 hover:text-white'
+            }`}
+          >
+            {option.name}
+          </button>
+        ))}
       </div>
 
       <div role="radiogroup" aria-label="Visualization preset" className="flex items-center gap-1 rounded-xl bg-white/5 p-1">

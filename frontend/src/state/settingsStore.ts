@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { DEFAULT_STAGE_RESPONSE } from '../audio/analysis/soundstage'
 import type { ThemeId } from '../instruments/palettes'
 import { PRESETS, type PresetId } from '../scenes/presets'
 
@@ -25,6 +26,12 @@ export interface VisualSettings {
   autoOrbit: boolean
   showLabels: boolean
   showStats: boolean
+  /** Soundstage: place stems front-to-back by the depth estimate (off = flat left/right x frequency picture). */
+  stageShowDepth: boolean
+  /** Soundstage: frequency, position and depth grid with labels. */
+  stageShowGrid: boolean
+  /** Soundstage: response time in seconds for position, width and loudness (0.15 - 3). */
+  stageResponse: number
 }
 
 interface SettingsActions {
@@ -46,6 +53,9 @@ export const DEFAULT_SETTINGS: VisualSettings = {
   autoOrbit: false,
   showLabels: true,
   showStats: false,
+  stageShowDepth: true,
+  stageShowGrid: true,
+  stageResponse: DEFAULT_STAGE_RESPONSE,
 }
 
 export const useSettingsStore = create<VisualSettings & SettingsActions>()(

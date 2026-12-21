@@ -4,6 +4,7 @@ import { InstrumentCard } from './components/InstrumentCard'
 import { Notifications, PerfStats } from './components/Notifications'
 import { ProcessingOverlay } from './components/ProcessingOverlay'
 import { SettingsPanel } from './components/SettingsPanel'
+import { SoundstageLegend, SoundstagePanel } from './components/SoundstagePanel'
 import { StemPanel } from './components/StemPanel'
 import { TopBar } from './components/TopBar'
 import { TransportBar } from './components/TransportBar'
@@ -11,6 +12,7 @@ import { WelcomePanel } from './components/WelcomePanel'
 import { PanelIcon } from './components/icons'
 import { useFullscreen } from './hooks/useFullscreen'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
+import { useStageViewport } from './hooks/useStageViewport'
 import { UniverseCanvas } from './scenes/UniverseCanvas'
 import { usePlayerStore } from './state/playerStore'
 import { useUiStore } from './state/uiStore'
@@ -23,14 +25,24 @@ export default function App() {
   const leftOpen = useUiStore((s) => s.leftPanelOpen)
   const rightOpen = useUiStore((s) => s.rightPanelOpen)
   const togglePanel = useUiStore((s) => s.togglePanel)
+  const soundstage = useUiStore((s) => s.viewMode === 'soundstage')
+  const stageArea = useStageViewport(soundstage, hasTrack)
 
   return (
     <div className="relative h-full w-full overflow-hidden">
-      <main className="absolute inset-0 z-0" aria-label="3D music universe">
-        <p className="sr-only">
-          An interactive 3D scene. Each instrument of the loaded song is shown as its own animated shape around a central
-          star. Use the Instruments panel to select, solo, mute or hide instruments with the keyboard.
-        </p>
+      <main className="absolute inset-0 z-0" aria-label={soundstage ? '3D soundstage' : '3D music universe'}>
+        {soundstage ? (
+          <p className="sr-only">
+            An interactive 3D soundstage. Each instrument is placed from left to right by its measured stereo position and
+            from bottom to top by its frequency range, from 20 hertz to 22 kilohertz. Front to back is an estimate of depth.
+            The Soundstage panel has a table with the same information as text.
+          </p>
+        ) : (
+          <p className="sr-only">
+            An interactive 3D scene. Each instrument of the loaded song is shown as its own animated shape around a central
+            star. Use the Instruments panel to select, solo, mute or hide instruments with the keyboard.
+          </p>
+        )}
         <UniverseCanvas />
       </main>
 
@@ -53,6 +65,15 @@ export default function App() {
               <InstrumentCard />
             </div>
           </div>
+          {soundstage && (
+            <div ref={stageArea.areaRef} className="flex min-w-0 flex-1 flex-col items-center justify-end self-stretch">
+              {hasTrack && (
+                <div ref={stageArea.legendRef} className="max-w-full">
+                  <SoundstageLegend />
+                </div>
+              )}
+            </div>
+          )}
           <div className="flex max-h-full min-h-0 flex-col items-end gap-2">
             <button
               type="button"
@@ -64,7 +85,12 @@ export default function App() {
             >
               <PanelIcon className="scale-x-[-1]" />
             </button>
-            <div id="right-panel" className="flex min-h-0" hidden={!rightOpen}>
+            <div
+              id="right-panel"
+              className="pointer-events-auto flex min-h-0 flex-col gap-2 overflow-y-auto rounded-2xl"
+              hidden={!rightOpen}
+            >
+              {soundstage && <SoundstagePanel />}
               <SettingsPanel />
             </div>
           </div>

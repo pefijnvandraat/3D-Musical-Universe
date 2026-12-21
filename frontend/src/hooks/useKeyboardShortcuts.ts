@@ -59,6 +59,10 @@ export function useKeyboardShortcuts(toggleFullscreen: () => void): void {
         case 'R':
           ui.requestCameraReset()
           break
+        case 'v':
+        case 'V':
+          ui.setViewMode(ui.viewMode === 'universe' ? 'soundstage' : 'universe')
+          break
         case 'Escape':
           if (stems.selectedId) stems.select(null)
           break
