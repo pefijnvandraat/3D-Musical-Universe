@@ -15,7 +15,8 @@ export type StemKind =
   | 'other'
   | 'mix'
 
-export type TrackSource = 'separated' | 'mix' | 'demo'
+/** `live` is a microphone, audio interface or mixing desk input, analysed as one whole mix. */
+export type TrackSource = 'separated' | 'mix' | 'demo' | 'live'
 
 export interface StemDescriptor {
   /** Unique id within the loaded track (usually equal to the kind). */

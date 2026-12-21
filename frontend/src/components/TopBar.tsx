@@ -1,11 +1,12 @@
 import { useRef, type ChangeEvent, type ReactElement } from 'react'
-import { loadDemo, openFile } from '../app/controller'
+import { loadDemo, openFile, openLiveDialog } from '../app/controller'
 import { ACCEPT_ATTRIBUTE } from '../audio/fileValidation'
 import { useFullscreen } from '../hooks/useFullscreen'
+import { useLiveStore } from '../state/liveStore'
 import { useSettingsStore } from '../state/settingsStore'
 import { useUiStore, type ViewMode } from '../state/uiStore'
 import { PRESET_ORDER, PRESETS } from '../scenes/presets'
-import { CollapseIcon, ExpandIcon, HelpIcon, SparkIcon, UploadIcon } from './icons'
+import { CollapseIcon, ExpandIcon, HelpIcon, MicIcon, SparkIcon, UploadIcon } from './icons'
 
 const VIEW_OPTIONS: { id: ViewMode; name: string; description: string }[] = [
   { id: 'universe', name: 'Universe', description: 'Each instrument as its own animated shape around a central star' },
@@ -47,6 +48,7 @@ export function TopBar() {
   const viewMode = useUiStore((s) => s.viewMode)
   const setViewMode = useUiStore((s) => s.setViewMode)
   const fullscreen = useFullscreen()
+  const live = useLiveStore((s) => s.status === 'live')
 
   const backendLabel =
     backend === 'online'
@@ -70,6 +72,17 @@ export function TopBar() {
         </button>
         <button type="button" className="btn" onClick={() => void loadDemo()} disabled={busy}>
           <SparkIcon /> Demo signals
+        </button>
+        <button
+          type="button"
+          className={`btn ${live ? 'border-rose-400/50 text-rose-100' : ''}`}
+          onClick={openLiveDialog}
+          disabled={busy}
+          aria-haspopup="dialog"
+          title="Analyse a microphone, audio interface or mixing desk as it plays"
+          data-testid="live-open"
+        >
+          <MicIcon /> Live input{live ? ' (on)' : ''}
         </button>
         {picker.input}
       </div>

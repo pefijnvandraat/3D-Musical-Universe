@@ -5,6 +5,7 @@ import { PITCHED_KINDS } from '../audio/types'
 import { useAnimationFrame } from '../hooks/useAnimationFrame'
 import { paletteFor } from '../instruments/palettes'
 import { getInstrument } from '../instruments/registry'
+import { usePlayerStore } from '../state/playerStore'
 import { useSettingsStore } from '../state/settingsStore'
 import { isAudible, useStemsStore } from '../state/stemsStore'
 import { useUiStore } from '../state/uiStore'
@@ -33,6 +34,7 @@ export function InstrumentCard() {
   const select = useStemsStore((s) => s.select)
   const restoreMix = useStemsStore((s) => s.restoreMix)
   const requestFocus = useUiStore((s) => s.requestFocus)
+  const live = usePlayerStore((s) => s.track?.source === 'live')
 
   const levelRef = useRef<HTMLSpanElement>(null)
   const lowRef = useRef<HTMLSpanElement>(null)
@@ -105,20 +107,28 @@ export function InstrumentCard() {
       </p>
 
       <div className="mt-2 rounded-xl bg-white/5 p-2">
-        <p className="mb-1 text-[0.62rem] font-semibold uppercase tracking-[0.14em] text-white/55">
-          What you hear{audible ? '' : ' - currently silent'}
-        </p>
-        <div className="flex gap-1.5">
-          <button type="button" className="btn is-solo flex-1 py-1 text-xs" aria-pressed={stem.solo} onClick={() => toggleSolo(stem.id)}>
-            Solo
-          </button>
-          <button type="button" className="btn is-mute flex-1 py-1 text-xs" aria-pressed={stem.muted} onClick={() => toggleMute(stem.id)}>
-            Mute
-          </button>
-          <button type="button" className="btn flex-1 py-1 text-xs" onClick={restoreMix} disabled={!anyChange}>
-            Full mix
-          </button>
-        </div>
+        {live ? (
+          <p className="mb-1 text-[0.7rem] leading-relaxed text-white/65">
+            Live input is analysed only. It is not played through your speakers, so there is no Solo or Mute.
+          </p>
+        ) : (
+          <>
+            <p className="mb-1 text-[0.62rem] font-semibold uppercase tracking-[0.14em] text-white/55">
+              What you hear{audible ? '' : ' - currently silent'}
+            </p>
+            <div className="flex gap-1.5">
+              <button type="button" className="btn is-solo flex-1 py-1 text-xs" aria-pressed={stem.solo} onClick={() => toggleSolo(stem.id)}>
+                Solo
+              </button>
+              <button type="button" className="btn is-mute flex-1 py-1 text-xs" aria-pressed={stem.muted} onClick={() => toggleMute(stem.id)}>
+                Mute
+              </button>
+              <button type="button" className="btn flex-1 py-1 text-xs" onClick={restoreMix} disabled={!anyChange}>
+                Full mix
+              </button>
+            </div>
+          </>
+        )}
         <p className="mt-2 mb-1 text-[0.62rem] font-semibold uppercase tracking-[0.14em] text-white/55">What you see</p>
         <div className="flex gap-1.5">
           <button type="button" className="btn flex-1 py-1 text-xs" onClick={() => requestFocus()}>

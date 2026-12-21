@@ -5,14 +5,19 @@ import tailwindcss from '@tailwindcss/vite'
 
 const backendTarget = process.env.MU3D_BACKEND_URL ?? 'http://127.0.0.1:8000'
 
+// Same policy as the backend (backend/main.py): only this page may use an audio input.
+const securityHeaders = { 'Permissions-Policy': 'microphone=(self), camera=(), geolocation=(), display-capture=()' }
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     port: 5173,
+    headers: securityHeaders,
     proxy: { '/api': { target: backendTarget, changeOrigin: true } },
   },
   preview: {
     port: 4173,
+    headers: securityHeaders,
     proxy: { '/api': { target: backendTarget, changeOrigin: true } },
   },
   worker: { format: 'es' },

@@ -27,6 +27,7 @@ Music Universe 3D turns a song into a living 3D galaxy. You upload a music file.
 - **Change the look while the music plays.** Three presets (Cosmic Symphony, Neon Energy and Harmonic Crystal) and sliders for particle density, animation strength, glow, camera speed, sensitivity, colour theme and scene detail.
 - **Try it without the AI.** The *Demo signals* button plays a generated 32-second test piece with six separate parts. It is meant for checking how each shape responds. It does not replace AI separation of real music.
 - **See where each part sits in the mix.** The *Soundstage* view places every part by its stereo position, its frequency range and an estimated depth. See [Soundstage view](#soundstage-view).
+- **Show a live input.** *Live input* shows a microphone, USB audio interface or the stereo output of a mixing desk as it sounds, in the Universe and the Soundstage. It is analysed only: never recorded, uploaded or played back. See [Live input](#live-input).
 
 | Separation in progress | Instrument selected | Harmonic Crystal preset |
 |---|---|---|
@@ -79,6 +80,46 @@ The demo song is now rendered in stereo with known placement, so the Soundstage 
 | Piano | 60% right, medium reverb | right 37 to 49% (reverb pulls the measured position towards the centre), front to middle |
 | Strings | centre, large reverb | centre, wide, back, low confidence |
 | Drums, bass | centre, identical left and right | exact centre, no width; *No estimate* or a low-confidence depth from fade speed only |
+
+## Live input
+
+*Live input* shows a microphone, a USB audio interface or the stereo output of a mixing desk while it plays. Choose **Live input** in the top bar or **Use live input** on the welcome screen.
+
+![Live input from a stereo desk feed in the Soundstage view](docs/images/live-soundstage.png)
+
+| Before you start | Live input in the Universe view | Narrow window (720 px) |
+|---|---|---|
+| ![The live input window explains what happens before the browser asks for access](docs/images/live-dialog.png) | ![The same live input in the Universe view, with the live bar at the bottom](docs/images/live-universe.png) | ![Live input in a 720-pixel-wide window](docs/images/live-narrow.png) |
+
+The screenshots use a simulated stereo desk feed: a real song sent into the browser as a live audio stream, because the development machine has no audio input.
+
+**How it works**
+
+1. The Live input window explains what will happen. The browser is not asked for anything yet.
+2. Choose an input, or keep the default. Device names appear only after access is allowed, because browsers hide them until then.
+3. Press **Start live input**. Only now does the browser ask for permission.
+4. The bottom bar shows **LIVE**, the input name, mono or stereo, the time since the start and left/right level meters. *No sound detected* appears when the input stays silent.
+5. **Input settings** switches to another input. **Stop live input** releases the input at once. Loading a song or the demo also stops it.
+
+**Privacy**
+
+- The sound is analysed inside the browser. It is not recorded, saved or uploaded, not even to the AI separation service.
+- It is not played through the speakers, so there is no echo or feedback, and the volume slider does not apply.
+- The page only lists inputs after you open the Live input window, and asks for access only when you press Start.
+- The app sends a `Permissions-Policy` header that allows the microphone for this page only and switches off camera, location and screen capture.
+
+**What you see**
+
+- The input is one whole mix: one *Live input* part in the Universe and in the Soundstage. Instruments are not separated live, so there is no Solo or Mute.
+- The Soundstage shows the measured left/right position, width and frequency range of the input, plus the depth estimate. With live input the depth clues come from the room and the microphone placement, so they say nothing about reverb or dry/wet settings on the desk.
+- Left and right need a stereo input. Built-in laptop microphones and most USB microphones are mono, so everything sits in the centre and the Soundstage says *Mono input*.
+
+**Compatibility**
+
+- Tested in Chromium (the engine of Chrome and Edge) with simulated inputs. Firefox and Safari support live input too, but were **not tested**. No physical microphone, audio interface or mixing desk was tested.
+- The page must be opened from `localhost`, `127.0.0.1` or over `https`. Browsers block audio inputs on other plain `http` addresses.
+- The app asks the browser to turn off echo cancellation, noise suppression and automatic gain. If a browser keeps one of them on, the app says so, because they change levels and stereo.
+- Inputs with more than two channels use channels 1 and 2 as left and right.
 
 ## Quick start on Windows
 
@@ -262,6 +303,8 @@ What the tests check:
 | Camera, selection by clicking in 3D, presets, settings, full screen, help | `frontend\e2e\app.spec.ts` |
 | Soundstage: stereo position, width, frequency bands and depth clues on generated stereo test signals; analysers read slightly apart; camera framing; parts taking turns without losing time | `frontend\src\tests\soundstage.test.ts`, `frontend\src\tests\dsp.test.ts` |
 | Soundstage in the browser: switching views never touches playback, demo parts land where they were placed, mono and identical-channel files are reported honestly, perspectives and settings, narrow windows, no GPU leaks | `frontend\e2e\soundstage.spec.ts` |
+| Live input: nothing is requested before Start, raw stereo is requested, the input never reaches the speakers, mono and unknown channel counts, blocked permission, unsupported browsers, unplugged devices, switching inputs, repeated start and stop, cancel while waiting, loading the demo stops live input, measured delay. Uses fake devices and streams, never a real microphone. | `frontend\src\tests\liveCapture.test.ts`, `frontend\src\tests\audioEngine.test.ts`, `frontend\e2e\live.spec.ts` |
+| Permissions-Policy header on pages and API responses | `backend\tests\test_api.py` |
 | Memory and GPU resources are released when changing songs | `frontend\src\tests\audioEngine.test.ts`, `frontend\e2e\app.spec.ts` |
 | Real song from upload to playback | `frontend\e2e\separation.spec.ts` |
 
@@ -302,11 +345,12 @@ frontend/src/
   app/                    controller (loading, playback commands), diagnostics hook
   api/                    separation service client
   audio/                  audio engine, file checks, demo song, analysis (FFT, onsets, YIN pitch worker)
+    live/                 live input: opening, switching and releasing a microphone or audio interface
   instruments/            one component per instrument shape + registry
   scenes/                 canvas, camera, orbit layout, environment, effects, quality governor, presets
     soundstage/           Soundstage view: stage layout, camera framing, per-part band clouds
   shaders/                shared GLSL and materials
-  state/                  Zustand stores (player, stems, settings, UI)
+  state/                  Zustand stores (player, stems, settings, UI, live input)
   components/             interface panels and dialogs
   hooks/ utils/ tests/
 frontend/e2e/             Playwright browser tests
@@ -351,6 +395,21 @@ Measured with a real song split into five parts, on the same machine, with the W
 - Most of the remaining gap comes from drawing the glowing shapes in software. Hiding them takes the Soundstage to 55 to 58 fps on this machine. Tests showed that the cost does not depend on the number of shapes, their size, the per-frame data upload or shader rebuilding, so it appears to be specific to the software renderer. Frame rates on a real graphics card were **not measured**.
 - Chrome's default test renderer (SwiftShader) is slower: about 4 fps in the Universe view and 5 fps in the Soundstage, with a median of 10 to 12 ms of app work per frame in both views.
 
+### Live input
+
+Measured in Chromium on the same machine with a **simulated** stereo desk feed (a real song sent into the page as a live audio stream). No physical microphone, audio interface or mixing desk was available, so the delay of real hardware and drivers is **not included** and was **not measured**.
+
+| Measurement | Live input | Same song from a file, as one whole mix |
+|---|---|---|
+| Frame rate, Universe view (software renderer, 1280 × 800) | 19 to 22 fps | 15 to 18 fps |
+| Frame rate, Soundstage view | 27 to 34 fps | 19 to 21 fps |
+| App work per frame (median) | 1.0 to 2.0 ms | 1.3 to 2.1 ms |
+| Soundstage reads and calculations, per frame | about 1.4 to 1.7 ms and 0.5 ms | – |
+
+- Live input adds no measurable cost. Frame rates were the same or higher than for the same song played from a file with the same single visual.
+- From a sound starting at the input to the level meter: 22 to 27 ms (median of three tries, in three test runs).
+- From a sound starting at the input to the moving visuals: about 240 to 310 ms in the automated tests. These run Chrome's slowest software renderer at 4 to 5 frames per second, so most of this delay is the wait for the next frame. With a normal graphics card the visuals update about every 17 ms, but this was **not measured**.
+
 How the app stays fast:
 
 - Particles use one draw call per instrument (points and instanced meshes), and particle counts follow the density and detail settings.
@@ -373,6 +432,11 @@ How the app stays fast:
 | CUDA out of memory | The song is retried on the CPU automatically. Close other GPU programs or set `MU3D_DEVICE=cpu`. |
 | Graphics are choppy | Lower *Scene complexity* or *Particle density*, or keep *Adapt quality to frame rate* on. Check that hardware acceleration is on in the browser settings. |
 | No sound | Click anywhere in the page first (browsers block sound until you interact), check the volume slider, and press *Restore full mix*. |
+| Live input: "Access to audio inputs was blocked" | Allow microphone access for the page: click the icon at the left of the address bar, or open the browser's site settings. Then press *Start live input* again. On Windows, also check *Settings > Privacy & security > Microphone* and allow desktop apps and your browser. |
+| Live input: "needs a secure page" | Open the app at `http://localhost:...` or `http://127.0.0.1:...`, or over `https`. Other plain `http` addresses cannot use audio inputs. |
+| Live input: everything sits in the centre | The input is mono. Use a stereo audio interface, or the stereo output of a mixing desk, and choose it under *Input settings*. |
+| Live input: *No sound detected* | Check the cable, the input gain on the interface or desk, and that the right input is selected. Another program may also hold the device. |
+| Live input: "could not be opened" | Another program may be using the input exclusively. Close it, or turn off exclusive mode for the device in the Windows sound settings. |
 | Port 8000 is in use | `.\start.ps1 -Port 8001`. In development, also set `$env:MU3D_BACKEND_URL="http://127.0.0.1:8001"` before `npm run dev`. |
 | Disk space | Each separated song uses about 5 to 15 MB per part in `backend\cache`. Delete the folder or a song's subfolder to free space. |
 
@@ -387,6 +451,8 @@ How the app stays fast:
 - **Hit detection at very low frame rates.** Analysis runs once per drawn frame. Below about 20 frames per second some very short drum hits can be missed by the visuals. The sound is not affected.
 - **Streaming services are not supported.** Spotify and similar services do not allow access to their audio. Use files you own.
 - **Soundstage depth is an estimate.** It is based on clues in the finished stereo sound and cannot recover the original reverb or dry/wet settings. Parts with identical left and right channels, mono files and mixtures (*Other instruments*, the whole song) get a low confidence or no estimate. AI separation can also leave a little reverb or bleed from other instruments in a part, which can make it look wider or further back.
+- **Live input is one whole mix.** Instruments are not separated live, so there are no separate shapes, Solo or Mute for a live input. Sound from other programs, the system or the network is not captured, and only the first two channels of a multichannel interface are used.
+- **Live input was tested with simulated inputs only.** The tests feed generated tones and a real song into the browser as live streams. No physical microphone, audio interface or mixing desk was tested, and only Chromium was tested. Hardware latency was not measured.
 
 ## Test music
 

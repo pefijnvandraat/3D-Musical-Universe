@@ -240,3 +240,15 @@ def test_serves_built_web_app_with_module_script_type(settings, fake: FakeSepara
         assert script.status_code == 200
         assert script.headers["content-type"].startswith("text/javascript")
         assert c.get("/api/health").json()["status"] == "ok"
+
+
+def test_pages_allow_the_microphone_only_for_this_site(settings, fake: FakeSeparator, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<!doctype html><title>Music Universe 3D</title>", encoding="utf-8")
+    app = create_app(replace(settings, frontend_dist=dist), separator=fake)
+    with TestClient(app) as c:
+        for response in (c.get("/"), c.get("/api/health")):
+            policy = response.headers["permissions-policy"]
+            assert "microphone=(self)" in policy
+            assert "camera=()" in policy and "geolocation=()" in policy and "display-capture=()" in policy

@@ -23,6 +23,10 @@ from separation.base import Separator
 
 log = logging.getLogger("mu3d")
 
+# Live input needs the microphone permission on this page only; camera, location
+# and screen capture are never used, so they are switched off.
+PERMISSIONS_POLICY = "microphone=(self), camera=(), geolocation=(), display-capture=()"
+
 
 def _configure_logging() -> None:
     root = logging.getLogger()
@@ -80,6 +84,13 @@ def create_app(settings: Settings | None = None, separator: Separator | None = N
                     status_code=413,
                 )
         return await call_next(request)
+
+    @app.middleware("http")
+    async def add_permissions_policy(request: Request, call_next):  # type: ignore[no-untyped-def]
+        # Only this page may ask for an audio input (live input); other powerful features stay off.
+        response = await call_next(request)
+        response.headers.setdefault("Permissions-Policy", PERMISSIONS_POLICY)
+        return response
 
     app.include_router(router)
 

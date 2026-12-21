@@ -3,11 +3,24 @@ import { analysisEngine } from '../app/controller'
 import { paletteFor } from '../instruments/palettes'
 import { getInstrument } from '../instruments/registry'
 import { useAnimationFrame } from '../hooks/useAnimationFrame'
+import { usePlayerStore } from '../state/playerStore'
 import { useSettingsStore } from '../state/settingsStore'
 import { isAudible, useStemsStore, type StemUiState } from '../state/stemsStore'
 import { EyeIcon, EyeOffIcon } from './icons'
 
-function StemRow({ stem, audible, selected, index }: { stem: StemUiState; audible: boolean; selected: boolean; index: number }) {
+function StemRow({
+  stem,
+  audible,
+  selected,
+  index,
+  live,
+}: {
+  stem: StemUiState
+  audible: boolean
+  selected: boolean
+  index: number
+  live: boolean
+}) {
   const theme = useSettingsStore((s) => s.theme)
   const color = paletteFor(theme, stem.kind).primary
   const toggleMute = useStemsStore((s) => s.toggleMute)
@@ -45,26 +58,30 @@ function StemRow({ stem, audible, selected, index }: { stem: StemUiState; audibl
           />
           <span className={`truncate text-sm font-medium ${audible ? 'text-white' : 'text-white/45'}`}>{stem.label}</span>
         </button>
-        <button
-          type="button"
-          className="icon-btn is-solo"
-          aria-pressed={stem.solo}
-          aria-label={`Solo ${stem.label}`}
-          title="Solo: hear only this (and other soloed) parts"
-          onClick={() => toggleSolo(stem.id)}
-        >
-          S
-        </button>
-        <button
-          type="button"
-          className="icon-btn is-mute"
-          aria-pressed={stem.muted}
-          aria-label={`Mute ${stem.label}`}
-          title="Mute: silence this part"
-          onClick={() => toggleMute(stem.id)}
-        >
-          M
-        </button>
+        {!live && (
+          <>
+            <button
+              type="button"
+              className="icon-btn is-solo"
+              aria-pressed={stem.solo}
+              aria-label={`Solo ${stem.label}`}
+              title="Solo: hear only this (and other soloed) parts"
+              onClick={() => toggleSolo(stem.id)}
+            >
+              S
+            </button>
+            <button
+              type="button"
+              className="icon-btn is-mute"
+              aria-pressed={stem.muted}
+              aria-label={`Mute ${stem.label}`}
+              title="Mute: silence this part"
+              onClick={() => toggleMute(stem.id)}
+            >
+              M
+            </button>
+          </>
+        )}
         <button
           type="button"
           className={`icon-btn ${stem.visible ? '' : 'is-hidden-visual'}`}
@@ -89,6 +106,7 @@ export function StemPanel() {
   const hasSelection = stems.some((s) => s.id === selectedId)
   const restoreMix = useStemsStore((s) => s.restoreMix)
   const changed = stems.some((s) => s.muted || s.solo)
+  const live = usePlayerStore((s) => s.track?.source === 'live')
 
   return (
     <section aria-labelledby="stems-heading" className="glass pointer-events-auto flex min-h-[9rem] w-72 shrink flex-col rounded-2xl p-3">
@@ -96,23 +114,39 @@ export function StemPanel() {
         <h2 id="stems-heading" className="text-xs font-semibold uppercase tracking-[0.16em] text-white/70">
           Instruments
         </h2>
-        <button type="button" className="btn px-2 py-1 text-xs" onClick={restoreMix} disabled={!changed}>
-          Restore full mix
-        </button>
+        {!live && (
+          <button type="button" className="btn px-2 py-1 text-xs" onClick={restoreMix} disabled={!changed}>
+            Restore full mix
+          </button>
+        )}
       </div>
       {stems.length === 0 ? (
         <p className="text-sm text-white/60">Upload a song or start the demo to see its instruments here.</p>
       ) : (
         <ul className="-mx-1 flex min-h-0 flex-col gap-0.5 overflow-y-auto pr-1" aria-label="Available instruments">
           {stems.map((stem, i) => (
-            <StemRow key={stem.id} stem={stem} index={i} audible={isAudible(stem, stems)} selected={selectedId === stem.id} />
+            <StemRow
+              key={stem.id}
+              stem={stem}
+              index={i}
+              audible={isAudible(stem, stems)}
+              selected={selectedId === stem.id}
+              live={live}
+            />
           ))}
         </ul>
       )}
-      <p className="mt-2 border-t border-white/10 pt-2 text-[0.7rem] leading-relaxed text-white/55" hidden={hasSelection}>
-        <strong className="text-white/75">S</strong>olo and <strong className="text-white/75">M</strong>ute change what you{' '}
-        <em>hear</em>. The eye only shows or hides the <em>visual</em>. Click a name or a shape to select it.
-      </p>
+      {live ? (
+        <p className="mt-2 border-t border-white/10 pt-2 text-[0.7rem] leading-relaxed text-white/55" data-testid="live-stem-note">
+          The live input is one whole mix. Instruments are not separated live, and the input is not played through your
+          speakers, so there is no Solo or Mute. The eye only shows or hides the <em>visual</em>.
+        </p>
+      ) : (
+        <p className="mt-2 border-t border-white/10 pt-2 text-[0.7rem] leading-relaxed text-white/55" hidden={hasSelection}>
+          <strong className="text-white/75">S</strong>olo and <strong className="text-white/75">M</strong>ute change what
+          you <em>hear</em>. The eye only shows or hides the <em>visual</em>. Click a name or a shape to select it.
+        </p>
+      )}
     </section>
   )
 }
