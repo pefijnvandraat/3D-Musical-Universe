@@ -57,8 +57,11 @@ When the service is not running, an uploaded song is played and shown as one com
 
 ```text
 source ──► analyser                          (visual analysis, taken before solo/mute)
+   ├─────► stereo tap                        (Soundstage: left, right and side analysers, before solo/mute)
    └─────► part gain ──► master gain ──► speakers
 ```
+
+The stereo tap is a `ChannelSplitterNode` feeding three analysers (FFT size 8192): left, right and the side signal `(L - R) / 2`, built with two gains of +0.5 and -0.5. Mono files get a single analyser. The tap only listens: it has no path to the speakers, so the Soundstage can never change what you hear.
 
 - **One clock.** The `AudioContext` clock is the only timeline. The playback position is always calculated as `offset + (context.currentTime - startedAt)`. Nothing counts animation frames, so the picture cannot drift away from the sound.
 - **One start call for all parts.** Play, seek and restart stop all sources and create new ones that start with the same `start(when, offset)`, with `when` slightly in the future. All parts therefore begin on the same audio sample. The tests read these values back and check that they are identical for every part.
@@ -85,6 +88,36 @@ All values are smoothed with separate attack and release times (fast up, slower 
 Feature objects are created once and updated in place. Instrument components read them inside `useFrame` and never during React rendering, so there is no React work and no garbage per frame.
 
 **Why no AudioWorklet?** The analysers already run on the audio thread, and the per-frame work on the main thread is a few small array operations (measured median 2.5 to 3.2 ms for the whole app per frame). Pitch detection, the heaviest step, runs in a Web Worker. An AudioWorklet would add complexity without a measurable gain. The trade-off: analysis samples once per drawn frame, so at very low frame rates (below about 20 fps) a very short hit can fall between two samples.
+
+### Soundstage analysis
+
+`audio/analysis/soundstage.ts` holds `StereoFieldExtractor`, a pure class with no Web Audio dependency, so the unit tests run it on generated signals exactly as the browser does. `AnalysisEngine` feeds it from the stereo tap only while the Soundstage view is open and the music plays, at most 30 times a second per part. Pausing freezes the picture so it can be studied.
+
+Each part's update reads three 8192-point spectra and waveforms, which is the most expensive step. To keep frames short, the parts take turns (round robin): one frame spends about 3 ms on them, or up to 15% of the frame time when frames are far apart, and always updates at least one part. Every part keeps its own elapsed time since its last update and passes it to the extractor, so the smoothing and the evidence timers stay correct when a part waits a frame. `analysisEngine.stageCost` records the measured read time, calculation time and parts updated per frame; the `soundstage` diagnostics probe exposes it.
+
+| Reading | How it is measured | Status |
+|---|---|---|
+| Frequency bands | 28 log-spaced bands from 20 Hz up to 22 kHz (or the Nyquist frequency of the file). Bins that straddle a band edge are shared by their overlap, so low notes land in the right band even with few FFT bins. | Measured |
+| Energy | Mean of left and right power per band, in dB, mapped onto 0..1 | Measured |
+| Position (pan) | `(4/π)·atan2(√R, √L) - 1` from smoothed band powers: the exact inverse of the constant-power pan law | Measured |
+| Width | `1 - correlation`, with `correlation = C / √(L·R)` and `C = (L + R)/2 - 2·S` from the side power `S`. A sound in one channel only counts as a point source, not as wide. | Measured |
+| Range | Bands within 20 dB of the loudest band | Measured |
+| Evidence | *mono file*, *identical* (side signal below 10⁻⁵ of the total for 95% of the audible time), *waiting* (less than 0.5 s heard) or *stereo* | Measured |
+| Depth | Weighted mean of up to three clues (below), smoothed over 1.5 s | **Estimate** |
+
+Every stereo comparison uses powers only: left, right and side spectra, and the time-domain powers of left, right and side. Cross-products of left and right samples are never used, because separate `AnalyserNode`s can be read one audio block (128 samples) apart. A unit test reads the right channel 128 samples late and checks that identical channels still count as identical.
+
+The depth clues:
+
+| Clue | Weight | Measured as |
+|---|---|---|
+| Diffuse | 0.45 | Loudness-weighted mean of `1 - correlation` per band, over a slow (5 s) window |
+| Reverb build-up | 0.35 | How much more alike left and right are during the first 70 ms of a note than overall. Needs at least 3 notes. A wide but dry recording is equally wide at the attack, so it does not count as reverb. |
+| Fade speed | 0.2 | Median fade rate (dB per second) of recent notes. A note only counts when its level drops at least 10 dB and keeps falling, so held and repeated notes are ignored. |
+
+Confidence is *medium* with at least two clues on a separated stereo part, *low* with one clue or for mixtures (*other*, *mix*) and mono files, and *none* without clues. The texts in `components/soundstageText.ts` turn these values into plain language for the table, the notes and the legend.
+
+The demo song (`audio/demo/stereoMix.ts`) is rendered to stereo with a known placement: constant-power panning plus a deterministic Freeverb-style reverb. Its mid signal is scaled to the original mono peak, so the Universe view and its tests behave as before.
 
 ### Instrument shapes as plug-ins
 
@@ -118,6 +151,15 @@ The scene (`scenes/InstrumentLayer.tsx` and `InstrumentSlot.tsx`) asks the regis
 - Camera: Drei `OrbitControls` (rotate, zoom, pan, optional automatic orbit), with an animated *Reset camera* and *Focus* on the selected part.
 - Narrow or portrait windows: the vertical viewing angle widens (`fovForAspect`, up to 80 degrees) so the horizontal view matches a 16:10 window and the whole ring stays visible. The settings panel starts closed below 1100 px and both side panels below 760 px. Instrument labels live inside the 3D area's own stacking layer, so open panels always cover them.
 
+### Soundstage scene
+
+`uiStore.viewMode` chooses between the Universe and the Soundstage. Both views read the same analysis and the same audio engine; switching only swaps the scene content and moves the camera. The view is not saved between visits, so the app always opens in the Universe.
+
+- `scenes/soundstage/stageLayout.ts` maps readings onto a 16 × 11 × 10 stage: x = position, y = log frequency, z = depth (front is towards the listener).
+- `SoundstageScene.tsx` draws one `InstancedMesh` per part with one glowing shape per frequency band. Shape width follows the band's stereo width, size and brightness follow its energy, and the length along the depth axis grows as the depth confidence drops. A floor ring marks each part's overall position. Muted parts dim, and other parts dim when one is selected. Labels that would cover each other are stacked on screen.
+- `fitStagePose` frames the camera for each perspective (front, top, side). The app measures the free area between the side panels and above the legend (`hooks/useStageViewport.ts`). The camera then moves back until the stage and its axis labels fit there, and shifts so the stage is centred in it. It keeps following the layout while it moves, so opening the view settles correctly even while panels are still changing size.
+- `components/SoundstagePanel.tsx` provides the data table, the *Limits of the evidence* notes and the compact legend. The table refreshes twice a second and is not a live region, because its values change all the time.
+
 ### Adaptive quality
 
 `PerformanceGovernor` measures the frame rate every half second. Four low samples in a row (below 40 fps) lower the detail by one step (high → medium → low). Twelve high samples in a row (above 57 fps) raise it again, up to the user's *Scene complexity*. The detail level controls particle counts, geometry detail and the screen resolution scale (up to 2, 1.25 and 0.75 times). The governor also records draw calls, triangles, particles and the app's own CPU time per frame for the *Show frame rate* overlay and the tests.
@@ -128,7 +170,9 @@ The scene (`scenes/InstrumentLayer.tsx` and `InstrumentSlot.tsx`) asks the regis
 - Sliders give readable values (for example "1 minute 7 seconds of 3 minutes 56 seconds" for the timeline and "80%" for volume).
 - Each Solo and Mute button names its part ("Solo Vocals") and reports its state with `aria-pressed`.
 - Meters that change all the time are not announced. A polite live region announces only meaningful events: separation finished, errors and song changes.
-- Keyboard shortcuts are ignored while a slider or text field has focus.
+- The Universe/Soundstage switch and the perspective buttons are toggle buttons with `aria-pressed`. The 3D area's name and description change with the view.
+- The Soundstage has a semantic data table with the same information as the 3D picture, in a keyboard-scrollable region (`tabindex="0"`). The response time slider speaks its value in seconds.
+- Keyboard shortcuts are ignored while a slider or text field has focus. `V` switches between the two views.
 
 ## Separation service
 

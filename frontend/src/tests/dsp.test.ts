@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   bandPowerDb,
   buildLogBandEdges,
@@ -158,5 +158,61 @@ describe('analysis engine', () => {
       engine.update(0.6, 1)
     }
     expect(engine.getFeatures('drums')?.level).toBeLessThan(0.05)
+  })
+
+  it('shares Soundstage work across fast frames without losing elapsed time', () => {
+    let clock = 0
+    const spy = vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    try {
+      const wave = sine(440, 0.1, SR, 0.5)
+      const reads = new Map<string, number>()
+      const fake = (stageId: string | null) =>
+        ({
+          fftSize: 2048,
+          getFloatFrequencyData: (out: Float32Array) => {
+            out.fill(-40)
+            if (stageId) {
+              reads.set(stageId, (reads.get(stageId) ?? 0) + 1)
+              clock += 2
+            }
+          },
+          getFloatTimeDomainData: (out: Float32Array) => out.set(wave.subarray(0, out.length)),
+        }) as unknown as AnalyserNode
+      const ids = ['a', 'b', 'c', 'd', 'e', 'f']
+      const engine = new AnalysisEngine()
+      engine.attach(
+        ids.map((id) => ({
+          id,
+          kind: 'other' as const,
+          analyser: fake(null),
+          stage: { channels: 1, left: fake(id), right: null, side: null, input: {} as AudioNode, nodes: [] },
+        })),
+        SR,
+      )
+      engine.stageActive = true
+      engine.stagePlaying = true
+
+      // One second at 60 fps, where each stem's reads take 2 ms of a 3 ms budget.
+      for (let i = 0; i < 60; i++) {
+        clock += 16
+        engine.update(1 / 60, 1)
+      }
+      expect(engine.stageCost.stemsPerFrame).toBeLessThan(ids.length)
+      for (const id of ids) {
+        expect(reads.get(id)).toBeGreaterThan(5)
+        expect(engine.getStage(id)?.audibleTime).toBeGreaterThan(0.9)
+        expect(engine.getStage(id)?.audibleTime).toBeLessThanOrEqual(1 + 1e-9)
+      }
+
+      // Slow frames get a larger budget, so every stem updates in every frame.
+      reads.clear()
+      for (let i = 0; i < 4; i++) {
+        clock += 250
+        engine.update(0.25, 1)
+      }
+      for (const id of ids) expect(reads.get(id)).toBe(4)
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

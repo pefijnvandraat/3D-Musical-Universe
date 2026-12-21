@@ -11,6 +11,7 @@ import {
 import { AnalysisEngine } from '../audio/analysis/AnalysisEngine'
 import { AudioEngine } from '../audio/AudioEngine'
 import { generateDemoSong } from '../audio/demo/demoSong'
+import { renderDemoStereo } from '../audio/demo/stereoMix'
 import { titleFromFileName, validateAudioFile } from '../audio/fileValidation'
 import { STEM_LABELS, toStemKind, type LoadedStem } from '../audio/types'
 import { usePlayerStore, type TrackInfo } from '../state/playerStore'
@@ -86,12 +87,16 @@ export async function loadDemo(): Promise<void> {
   if (ctl.signal.aborted) return
   const sampleRate = audioEngine.context.sampleRate
   const song = generateDemoSong({ sampleRate })
-  const stems: LoadedStem[] = song.stems.map((s) => ({
-    id: s.id,
-    kind: s.kind,
-    label: s.label,
-    buffer: audioEngine.createBuffer([s.samples], song.sampleRate),
-  }))
+  const stereo = renderDemoStereo(song)
+  const stems: LoadedStem[] = song.stems.map((s) => {
+    const placed = stereo.get(s.kind)
+    return {
+      id: s.id,
+      kind: s.kind,
+      label: s.label,
+      buffer: audioEngine.createBuffer(placed ? [placed.left, placed.right] : [s.samples], song.sampleRate),
+    }
+  })
   installTrack(stems, {
     title: 'Demo signals',
     source: 'demo',
@@ -325,6 +330,49 @@ export function initApp(): void {
     quality: useUiStore.getState().quality,
   }))
   registerProbe('loads', () => loadCount)
+  registerProbe('soundstage', () => {
+    const layout = analysisEngine.stageLayout
+    const round = (v: number) => Math.round(v * 1000) / 1000
+    const stems: Record<string, unknown> = {}
+    for (const id of analysisEngine.stemIds) {
+      const f = analysisEngine.getStage(id)
+      if (!f) continue
+      stems[id] = {
+        channels: f.channels,
+        evidence: f.evidence,
+        pan: round(f.centerPan),
+        width: round(f.overallWidth),
+        correlation: round(f.correlation),
+        depth: round(f.depth),
+        depthConfidence: f.depthConfidence,
+        cues: { ...f.cues },
+        attackNotes: f.attackNotes,
+        decayNotes: f.decayNotes,
+        audibleTime: round(f.audibleTime),
+        level: round(f.level),
+        centerHz: Math.round(f.centerHz),
+        lowHz: Math.round(f.lowHz),
+        highHz: Math.round(f.highHz),
+        phaseWarning: f.phaseWarning,
+        energy: Array.from(f.energy, round),
+        bandPan: Array.from(f.pan, round),
+      }
+    }
+    return {
+      active: analysisEngine.stageActive,
+      playing: analysisEngine.stagePlaying,
+      ageMs: performance.now() - analysisEngine.stageUpdatedAt,
+      costMs: {
+        read: round(analysisEngine.stageCost.readMs),
+        math: round(analysisEngine.stageCost.mathMs),
+        stemsPerFrame: round(analysisEngine.stageCost.stemsPerFrame),
+        frames: analysisEngine.stageCost.frames,
+      },
+      topHz: layout?.topHz ?? 0,
+      bandCenters: layout ? Array.from(layout.centerHz, (v) => Math.round(v)) : [],
+      stems,
+    }
+  })
 
   Object.defineProperty(window, '__MU3D__', {
     configurable: true,

@@ -1,3 +1,4 @@
+import { SOUNDSTAGE_FFT_SIZE } from './analysis/soundstage'
 import type { LoadedStem, StemDescriptor, StemKind } from './types'
 
 export type EngineState = 'empty' | 'ready' | 'playing' | 'paused' | 'ended'
@@ -25,6 +26,8 @@ export interface EngineDebugInfo {
   duration: number
   lastStart: ScheduledStart[]
   gainTargets: Record<string, number>
+  /** Channels of each stem's audio (1 = mono file); the Soundstage reads stereo position only from 2. */
+  channels: Record<string, number>
   /** Decoded audio buffers still in memory (drops only after the browser frees them). */
   liveBuffers: number | null
 }
@@ -33,6 +36,23 @@ export interface AnalyserEntry {
   id: string
   kind: StemKind
   analyser: AnalyserNode
+  stage: StereoTap
+}
+
+/**
+ * Stereo analysers for the Soundstage view, tapped before the mute gain like
+ * the main analyser. Stereo buffers get left, right and side (L-R)/2
+ * analysers; mono buffers only a left one.
+ */
+export interface StereoTap {
+  channels: number
+  left: AnalyserNode
+  right: AnalyserNode | null
+  side: AnalyserNode | null
+  /** Node the source connects to. */
+  input: AudioNode
+  /** Every node owned by the tap, disconnected on unload. */
+  nodes: AudioNode[]
 }
 
 interface InternalStem {
@@ -40,6 +60,7 @@ interface InternalStem {
   buffer: AudioBuffer
   gain: GainNode
   analyser: AnalyserNode
+  stage: StereoTap
   source: AudioBufferSourceNode | null
   target: number
 }
@@ -49,6 +70,33 @@ type Listener = (state: EngineState) => void
 /** Scheduling look-ahead so every stem starts on exactly the same sample. */
 export const START_LOOKAHEAD = 0.06
 export const ANALYSER_FFT_SIZE = 2048
+
+function configureAnalyser(analyser: AnalyserNode, fftSize: number): AnalyserNode {
+  analyser.fftSize = fftSize
+  analyser.smoothingTimeConstant = 0
+  analyser.minDecibels = -100
+  analyser.maxDecibels = -10
+  return analyser
+}
+
+export function createStereoTap(ctx: BaseAudioContext, channels: number): StereoTap {
+  const left = configureAnalyser(ctx.createAnalyser(), SOUNDSTAGE_FFT_SIZE)
+  if (channels < 2) return { channels: 1, left, right: null, side: null, input: left, nodes: [left] }
+  const splitter = ctx.createChannelSplitter(2)
+  const right = configureAnalyser(ctx.createAnalyser(), SOUNDSTAGE_FFT_SIZE)
+  const side = configureAnalyser(ctx.createAnalyser(), SOUNDSTAGE_FFT_SIZE)
+  const plus = ctx.createGain()
+  const minus = ctx.createGain()
+  plus.gain.value = 0.5
+  minus.gain.value = -0.5
+  splitter.connect(left, 0)
+  splitter.connect(right, 1)
+  splitter.connect(plus, 0)
+  splitter.connect(minus, 1)
+  plus.connect(side)
+  minus.connect(side)
+  return { channels: 2, left, right, side, input: splitter, nodes: [splitter, left, right, side, plus, minus] }
+}
 
 /** Effective gain of a stem given its mute/solo state. Mute always wins. */
 export function mixGain(setting: MixSetting | undefined, anySolo: boolean): number {
@@ -68,6 +116,7 @@ export function mixGain(setting: MixSetting | undefined, anySolo: boolean): numb
  * counting, so visuals cannot drift from the audio.
  *
  * Graph per stem:  source ──► analyser            (pre-mute tap for visuals)
+ *                         ├─► stereo tap          (pre-mute left/right/side analysers for the Soundstage)
  *                         └─► stemGain ─► master ─► destination
  */
 export class AudioEngine {
@@ -144,16 +193,13 @@ export class AudioEngine {
       this.track(s.buffer)
       const gain = ctx.createGain()
       gain.connect(this.master as GainNode)
-      const analyser = ctx.createAnalyser()
-      analyser.fftSize = ANALYSER_FFT_SIZE
-      analyser.smoothingTimeConstant = 0
-      analyser.minDecibels = -100
-      analyser.maxDecibels = -10
+      const analyser = configureAnalyser(ctx.createAnalyser(), ANALYSER_FFT_SIZE)
       this.stems.push({
         desc: { id: s.id, kind: s.kind, label: s.label },
         buffer: s.buffer,
         gain,
         analyser,
+        stage: createStereoTap(ctx, s.buffer.numberOfChannels >= 2 ? 2 : 1),
         source: null,
         target: 1,
       })
@@ -171,6 +217,7 @@ export class AudioEngine {
     for (const s of this.stems) {
       s.gain.disconnect()
       s.analyser.disconnect()
+      for (const node of s.stage.nodes) node.disconnect()
     }
     this.stems = []
     this.mix.clear()
@@ -182,7 +229,7 @@ export class AudioEngine {
   }
 
   get analysers(): AnalyserEntry[] {
-    return this.stems.map((s) => ({ id: s.desc.id, kind: s.desc.kind, analyser: s.analyser }))
+    return this.stems.map((s) => ({ id: s.desc.id, kind: s.desc.kind, analyser: s.analyser, stage: s.stage }))
   }
 
   get stemDescriptors(): StemDescriptor[] {
@@ -258,7 +305,11 @@ export class AudioEngine {
 
   debugInfo(): EngineDebugInfo {
     const gainTargets: Record<string, number> = {}
-    for (const s of this.stems) gainTargets[s.desc.id] = s.target
+    const channels: Record<string, number> = {}
+    for (const s of this.stems) {
+      gainTargets[s.desc.id] = s.target
+      channels[s.desc.id] = s.stage.channels
+    }
     return {
       state: this.state,
       stemCount: this.stems.length,
@@ -269,6 +320,7 @@ export class AudioEngine {
       duration: this.durationSec,
       lastStart: this.lastStart.map((s) => ({ ...s })),
       gainTargets,
+      channels,
       liveBuffers: this.finalizer ? this.liveBuffers : null,
     }
   }
@@ -312,6 +364,7 @@ export class AudioEngine {
       const source = ctx.createBufferSource()
       source.buffer = s.buffer
       source.connect(s.analyser)
+      source.connect(s.stage.input)
       source.connect(s.gain)
       source.start(when, Math.min(offset, s.buffer.duration))
       s.source = source

@@ -35,6 +35,18 @@ export interface Toast {
 
 export type QualityLevel = 'low' | 'medium' | 'high'
 
+/** Which picture the 3D canvas shows. Both views use the same analysis and the same audio mix. */
+export type ViewMode = 'universe' | 'soundstage'
+/** Camera angles of the Soundstage: listener in front, stage plot from above, or from the side. */
+export type StagePerspective = 'front' | 'top' | 'side'
+
+export interface ScreenRect {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
 interface UiState {
   job: JobState
   backend: BackendStatus
@@ -45,6 +57,12 @@ interface UiState {
   rightPanelOpen: boolean
   cameraResetToken: number
   focusToken: number
+  viewMode: ViewMode
+  stagePerspective: StagePerspective
+  /** Increments on every perspective request, so choosing the same one again moves the camera back. */
+  stagePerspectiveToken: number
+  /** Part of the window not covered by panels or the legend while the Soundstage shows (CSS pixels). */
+  stageViewport: ScreenRect | null
   quality: QualityLevel
   fps: number
   toasts: Toast[]
@@ -58,6 +76,9 @@ interface UiState {
   togglePanel: (side: 'left' | 'right') => void
   requestCameraReset: () => void
   requestFocus: () => void
+  setViewMode: (mode: ViewMode) => void
+  setStagePerspective: (perspective: StagePerspective) => void
+  setStageViewport: (rect: ScreenRect | null) => void
   setQuality: (quality: QualityLevel) => void
   setFps: (fps: number) => void
   pushToast: (kind: Toast['kind'], message: string) => void
@@ -94,6 +115,10 @@ export const useUiStore = create<UiState>()((set) => ({
   rightPanelOpen: startPanels.right,
   cameraResetToken: 0,
   focusToken: 0,
+  viewMode: 'universe',
+  stagePerspective: 'front',
+  stagePerspectiveToken: 0,
+  stageViewport: null,
   quality: 'high',
   fps: 0,
   toasts: [],
@@ -112,6 +137,15 @@ export const useUiStore = create<UiState>()((set) => ({
     set((s) => (side === 'left' ? { leftPanelOpen: !s.leftPanelOpen } : { rightPanelOpen: !s.rightPanelOpen })),
   requestCameraReset: () => set((s) => ({ cameraResetToken: s.cameraResetToken + 1 })),
   requestFocus: () => set((s) => ({ focusToken: s.focusToken + 1 })),
+  setViewMode: (viewMode) => set({ viewMode }),
+  setStagePerspective: (stagePerspective) =>
+    set((s) => ({ stagePerspective, stagePerspectiveToken: s.stagePerspectiveToken + 1 })),
+  setStageViewport: (rect) =>
+    set((s) => {
+      const old = s.stageViewport
+      if (old && rect && (['left', 'top', 'right', 'bottom'] as const).every((k) => Math.abs(old[k] - rect[k]) < 1)) return s
+      return { stageViewport: rect }
+    }),
   setQuality: (quality) => set({ quality }),
   setFps: (fps) => set({ fps }),
   pushToast: (kind, message) =>

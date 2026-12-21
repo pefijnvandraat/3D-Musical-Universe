@@ -8,10 +8,61 @@ import { useStemsStore } from '../state/stemsStore'
 import { useUiStore } from '../state/uiStore'
 import { fovForAspect } from './orbitLayout'
 import { slotPositions } from './slotRegistry'
+import { fitStagePose, stagePositions, type StageView } from './soundstage/stageLayout'
 
 export const DEFAULT_CAMERA_POSITION: [number, number, number] = [0, 17, 24.5]
 const DEFAULT_POS = new THREE.Vector3(...DEFAULT_CAMERA_POSITION)
 const ORIGIN = new THREE.Vector3()
+
+interface CanvasSize {
+  width: number
+  height: number
+  left: number
+  top: number
+}
+
+function stageView(size: CanvasSize, fov: number): StageView {
+  const vp = useUiStore.getState().stageViewport
+  const s = useSettingsStore.getState()
+  return {
+    width: size.width,
+    height: size.height,
+    fov,
+    free: vp && {
+      left: vp.left - size.left,
+      right: vp.right - size.left,
+      top: vp.top - size.top,
+      bottom: vp.bottom - size.top,
+    },
+    showGrid: s.stageShowGrid,
+    showDepth: s.stageShowDepth,
+  }
+}
+
+/** Changes whenever the Soundstage home pose would change, so a running camera move can follow the layout. */
+function homeKey(size: CanvasSize, fov: number): string {
+  const ui = useUiStore.getState()
+  if (ui.viewMode !== 'soundstage') return 'universe'
+  return JSON.stringify([ui.stagePerspective, stageView(size, fov)])
+}
+
+/**
+ * Where the camera rests for the current view: the universe overview, or the
+ * chosen Soundstage angle, framed to fit between the panels.
+ */
+function homePose(size: CanvasSize, fov: number): { position: THREE.Vector3; target: THREE.Vector3 } {
+  const ui = useUiStore.getState()
+  if (ui.viewMode === 'soundstage') {
+    const pose = fitStagePose(ui.stagePerspective, stageView(size, fov))
+    return { position: new THREE.Vector3(...pose.position), target: new THREE.Vector3(...pose.target) }
+  }
+  return { position: DEFAULT_POS.clone(), target: ORIGIN.clone() }
+}
+
+/** Positions of the shapes the camera can focus on in the current view. */
+function focusPositions(): Map<string, THREE.Vector3> {
+  return useUiStore.getState().viewMode === 'soundstage' ? stagePositions : slotPositions
+}
 
 /** Mouse orbit (left drag), zoom (wheel), pan (right drag), auto-orbit, reset and focus. */
 export function CameraRig() {
@@ -22,23 +73,50 @@ export function CameraRig() {
   const autoOrbit = useSettingsStore((s) => s.autoOrbit)
   const resetToken = useUiStore((s) => s.cameraResetToken)
   const focusToken = useUiStore((s) => s.focusToken)
-  const anim = useRef({ active: false, toPos: new THREE.Vector3(), toTarget: new THREE.Vector3() })
+  const viewMode = useUiStore((s) => s.viewMode)
+  const perspectiveToken = useUiStore((s) => s.stagePerspectiveToken)
+  const anim = useRef({ active: false, home: false, homeKey: '', toPos: new THREE.Vector3(), toTarget: new THREE.Vector3() })
+  const firstView = useRef(true)
+
+  const fov = () => (camera instanceof THREE.PerspectiveCamera ? camera.fov : 50)
+
+  const goHome = () => {
+    const a = anim.current
+    const home = homePose(size, fov())
+    a.active = true
+    a.home = true
+    a.homeKey = homeKey(size, fov())
+    a.toPos.copy(home.position)
+    a.toTarget.copy(home.target)
+  }
 
   useEffect(() => {
     if (resetToken === 0) return
-    anim.current.active = true
-    anim.current.toPos.copy(DEFAULT_POS)
-    anim.current.toTarget.copy(ORIGIN)
+    goHome()
   }, [resetToken])
+
+  useEffect(() => {
+    if (firstView.current) {
+      firstView.current = false
+      return
+    }
+    goHome()
+  }, [viewMode])
+
+  useEffect(() => {
+    if (perspectiveToken === 0) return
+    goHome()
+  }, [perspectiveToken])
 
   useEffect(() => {
     if (focusToken === 0) return
     const id = useStemsStore.getState().selectedId
     const c = controls.current
-    const p = id ? slotPositions.get(id) : undefined
+    const p = id ? focusPositions().get(id) : undefined
     if (!p || !c) return
     const dir = camera.position.clone().sub(c.target).normalize()
     anim.current.active = true
+    anim.current.home = false
     anim.current.toTarget.copy(p)
     anim.current.toPos.copy(p).addScaledVector(dir, 10).add(new THREE.Vector3(0, 1.5, 0))
   }, [focusToken, camera])
@@ -80,7 +158,7 @@ export function CameraRig() {
       registerProbe('slots', () => {
         const out: Record<string, { x: number; y: number; visible: boolean }> = {}
         const v = new THREE.Vector3()
-        for (const [id, p] of slotPositions) {
+        for (const [id, p] of focusPositions()) {
           v.copy(p).project(camera)
           out[id] = {
             x: size.left + ((v.x + 1) / 2) * size.width,
@@ -97,6 +175,16 @@ export function CameraRig() {
     const a = anim.current
     const c = controls.current
     if (!a.active || !c) return
+    if (a.home) {
+      // Panels and the legend can still be settling right after a view change: keep aiming at the current fit.
+      const key = homeKey(size, fov())
+      if (key !== a.homeKey) {
+        const home = homePose(size, fov())
+        a.homeKey = key
+        a.toPos.copy(home.position)
+        a.toTarget.copy(home.target)
+      }
+    }
     const k = 1 - Math.exp(-Math.min(dt, 0.1) * 4)
     camera.position.lerp(a.toPos, k)
     c.target.lerp(a.toTarget, k)
@@ -113,7 +201,7 @@ export function CameraRig() {
       rotateSpeed={0.55 * Math.max(0.1, cameraSpeed)}
       zoomSpeed={0.8}
       panSpeed={0.7 * Math.max(0.3, cameraSpeed)}
-      autoRotate={autoOrbit}
+      autoRotate={autoOrbit && viewMode === 'universe'}
       autoRotateSpeed={0.45 * cameraSpeed}
       minDistance={4}
       maxDistance={90}

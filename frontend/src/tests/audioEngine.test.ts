@@ -15,14 +15,17 @@ class FakeParam {
 
 class FakeNode {
   connections: FakeNode[] = []
+  outputs: number[] = []
   disconnected = false
-  connect(node: FakeNode) {
+  connect(node: FakeNode, output = 0) {
     this.connections.push(node)
+    this.outputs.push(output)
     return node
   }
   disconnect() {
     this.disconnected = true
     this.connections = []
+    this.outputs = []
   }
 }
 
@@ -66,6 +69,11 @@ class FakeContext {
   }
   createAnalyser() {
     return new FakeAnalyser()
+  }
+  createChannelSplitter(outputs: number) {
+    const splitter = new FakeNode() as FakeNode & { numberOfOutputs: number }
+    splitter.numberOfOutputs = outputs
+    return splitter
   }
   createBufferSource() {
     const s = new FakeSource(this)
@@ -223,6 +231,38 @@ describe('AudioEngine mute and solo', () => {
     const analyser = engine.analysers[0].analyser as unknown as FakeAnalyser
     expect(source.connections).toContain(analyser)
     expect(analyser.connections).toHaveLength(0)
+  })
+
+  it('stereo stems feed left, right and side (L - R) / 2 analysers for the Soundstage, before the mute gain', async () => {
+    const ctx = new FakeContext()
+    const engine = new AudioEngine(() => ctx as unknown as AudioContext)
+    engine.load([
+      { id: 'piano', kind: 'piano', label: 'Piano', buffer: { duration: 8, numberOfChannels: 2 } as AudioBuffer },
+      { id: 'bass', kind: 'bass', label: 'Bass', buffer: { duration: 8, numberOfChannels: 1 } as AudioBuffer },
+    ])
+    engine.setMix({ piano: { muted: true, solo: false } })
+    await engine.play()
+    const [piano, bass] = engine.analysers.map((a) => a.stage!)
+    expect(piano.channels).toBe(2)
+    const splitter = piano.input as unknown as FakeNode
+    expect(ctx.sources[0].connections).toContain(splitter)
+    const route = (node: unknown) => splitter.outputs[splitter.connections.indexOf(node as FakeNode)]
+    expect(route(piano.left)).toBe(0)
+    expect(route(piano.right)).toBe(1)
+    const gains = splitter.connections.filter((n): n is FakeGain => n instanceof FakeGain)
+    expect(gains.map((g) => [route(g), g.gain.value])).toEqual([
+      [0, 0.5],
+      [1, -0.5],
+    ])
+    expect(gains.every((g) => g.connections[0] === (piano.side as unknown as FakeNode))).toBe(true)
+    // Mono files get one analyser and no side signal.
+    expect(bass.channels).toBe(1)
+    expect(bass.right).toBeNull()
+    expect(bass.side).toBeNull()
+    expect(ctx.sources[1].connections).toContain(bass.left as unknown as FakeNode)
+    // Releasing the song disconnects the whole tap.
+    engine.unload()
+    expect(piano.nodes.every((n) => (n as unknown as FakeNode).disconnected)).toBe(true)
   })
 })
 
