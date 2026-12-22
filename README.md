@@ -167,7 +167,7 @@ Windows setup for the audio bridge:
 2. Connect the interface, start the service, open Live input, choose **Live Studio** and **Local audio bridge**, and press **Refresh**. The list shows every input with its channel count and Windows audio system (MME, DirectSound, WASAPI or WDM-KS).
 3. Prefer the WASAPI entry of the interface. Close other programs that use the interface exclusively.
 4. ASIO drivers: set `MU3D_BRIDGE_ASIO=1` before starting the service. This uses the ASIO-enabled PortAudio library that ships with python-sounddevice. ASIO is a trademark of Steinberg; the ASIO SDK has its own licence terms.
-5. To try Live Studio without an interface, set `MU3D_BRIDGE_SIMULATED=1`. This adds a simulated 8-channel interface with fixed test tones, always labelled *(simulated)*.
+5. To try Live Studio without an interface, set `MU3D_BRIDGE_SIMULATED=1`. This adds a simulated 8-channel interface with fixed test tones, always named *Simulated 8-channel interface (test signals)*.
 
 DAW routing: send the tracks to separate outputs of your interface and connect them back to its inputs, or use the loopback or virtual inputs that some interfaces and drivers offer. The bridge sees whatever the interface offers as inputs.
 
