@@ -35,7 +35,7 @@ export interface Toast {
 
 export type QualityLevel = 'low' | 'medium' | 'high'
 
-/** Which picture the 3D canvas shows. Both views use the same analysis and the same audio mix. */
+/** All views use the same audio mix. */
 export type ViewMode = 'universe' | 'soundstage' | 'spectrum'
 
 /** Order of the views in the switch and for the V key. */
@@ -58,10 +58,11 @@ interface UiState {
   helpOpen: boolean
   leftPanelOpen: boolean
   rightPanelOpen: boolean
+  spectrumSettingsOpen: boolean
   cameraResetToken: number
   focusToken: number
   viewMode: ViewMode
-  /** The 3D scene kept loaded (and shown again) while the 2D Spectrum view is open. */
+  /** The WebGL scene kept loaded while Spectrum is open. */
   sceneView: 'universe' | 'soundstage'
   stagePerspective: StagePerspective
   /** Increments on every perspective request, so choosing the same one again moves the camera back. */
@@ -118,6 +119,7 @@ export const useUiStore = create<UiState>()((set) => ({
   helpOpen: false,
   leftPanelOpen: startPanels.left,
   rightPanelOpen: startPanels.right,
+  spectrumSettingsOpen: false,
   cameraResetToken: 0,
   focusToken: 0,
   viewMode: 'universe',
@@ -139,8 +141,11 @@ export const useUiStore = create<UiState>()((set) => ({
     })),
   setSelectedModel: (selectedModel) => set({ selectedModel }),
   setHelpOpen: (helpOpen) => set({ helpOpen }),
-  togglePanel: (side) =>
-    set((s) => (side === 'left' ? { leftPanelOpen: !s.leftPanelOpen } : { rightPanelOpen: !s.rightPanelOpen })),
+  togglePanel: (side) => set((s) => {
+    if (side === 'left') return { leftPanelOpen: !s.leftPanelOpen }
+    if (s.viewMode === 'spectrum') return { spectrumSettingsOpen: !s.spectrumSettingsOpen }
+    return { rightPanelOpen: !s.rightPanelOpen }
+  }),
   requestCameraReset: () => set((s) => ({ cameraResetToken: s.cameraResetToken + 1 })),
   requestFocus: () => set((s) => ({ focusToken: s.focusToken + 1 })),
   setViewMode: (viewMode) => set(viewMode === 'spectrum' ? { viewMode } : { viewMode, sceneView: viewMode }),

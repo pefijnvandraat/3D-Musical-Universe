@@ -81,9 +81,12 @@ export function HelpDialog() {
       <h3 className="mt-4 font-semibold text-white">Spectrum view</h3>
       <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
         <li>Choose <strong>Spectrum</strong> at the top (or press V) to see how loud each frequency is right now, from 20 Hz to 22 kHz (or the highest frequency the input carries).</li>
-        <li>Left to right is frequency on a logarithmic scale. Bottom to top is level in dBFS: 0 dBFS is a full-scale tone, and every 6 dB is about half or double the signal.</li>
+        <li>In <strong>3D</strong>, the blue panel shows the mix in white and each part in its own colour. The red panel shows the last 32 milliseconds of the mix. The numbered waves are the actual sounds, scaled for visibility. The dots mark each part's strongest frequency, not necessarily the note being played.</li>
+        <li>Select a name under the chart to highlight its wave. Select it again for the full mix. A song without separated parts or Live Mix has just one wave. For Live AI, the mix and parts share the same delay. Choose "Live input (now)" to see the incoming signal alone.</li>
+        <li>Drag to rotate, right-drag to pan, and scroll or pinch to zoom. With the chart focused, use arrow keys, plus and minus, and Home to reset. Choose <strong>Flat</strong> for a straight-on reading.</li>
+        <li>On the frequency panel and in Flat, frequency increases from left to right on a logarithmic scale. Bottom to top is level in dBFS: 0 dBFS is a full-scale tone, and every 6 dB is about half or double the signal.</li>
         <li>Choose the <strong>Signal</strong>: all parts together, or one separated part or input channel. Show left and right as separate lines, or combined. Combined uses the energy of both sides, so sounds in opposite phase do not cancel out.</li>
-        <li>Move the pointer over the chart, or use the <strong>Inspect frequency</strong> slider, to read one frequency. The table below lists the level per octave as text.</li>
+        <li>Move the pointer over the frequency panel, or use the <strong>Inspect frequency</strong> slider, to read one frequency. Peak hold keeps the highest level for 1.5 seconds. The table below lists the level per octave as text.</li>
         <li>The spectrum is measured before the volume and Mute, so it shows the signal itself. Changing the view does not pause or change the sound.</li>
       </ul>
 

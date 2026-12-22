@@ -47,10 +47,11 @@ export function PerfStats() {
   const show = useSettingsStore((s) => s.showStats)
   const fps = useUiStore((s) => s.fps)
   const quality = useUiStore((s) => s.quality)
+  const spectrum = useUiStore((s) => s.viewMode === 'spectrum')
   if (!show) return null
   return (
     <div className="glass pointer-events-none absolute right-4 top-20 z-20 rounded-lg px-2.5 py-1 text-xs tabular-nums text-white/80" aria-hidden="true">
-      {fps.toFixed(0)} FPS - {quality} detail
+      {fps.toFixed(0)} FPS{spectrum ? ' - Spectrum' : ` - ${quality} detail`}
     </div>
   )
 }

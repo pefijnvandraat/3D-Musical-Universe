@@ -61,7 +61,7 @@ export function TransportBar() {
         </button>
       </div>
 
-      <div className="min-w-[10rem] max-w-[16rem] shrink">
+      <div className="min-w-[10rem] max-w-[16rem] shrink max-sm:flex-1">
         <p className="truncate text-sm font-semibold text-white" data-testid="track-title">
           {track?.title ?? 'No track loaded'}
         </p>

@@ -11,7 +11,7 @@ import { CollapseIcon, ExpandIcon, HelpIcon, MicIcon, SparkIcon, UploadIcon } fr
 const VIEW_OPTIONS: { id: ViewMode; name: string; description: string }[] = [
   { id: 'universe', name: 'Universe', description: 'Each instrument as its own animated shape around a central star' },
   { id: 'soundstage', name: 'Soundstage', description: 'Each instrument placed by stereo position, frequency and estimated depth' },
-  { id: 'spectrum', name: 'Spectrum', description: 'Frequency spectrum (FFT) of the whole signal or one part, in dBFS' },
+  { id: 'spectrum', name: 'Spectrum', description: '3D waves by instrument, with the frequency spectrum and the waveform over time' },
 ]
 
 export function useFilePicker(): { open: () => void; input: ReactElement } {
@@ -59,7 +59,7 @@ export function TopBar() {
         : 'Checking AI separation'
 
   return (
-    <header className="glass pointer-events-auto flex flex-wrap items-center gap-3 rounded-2xl px-4 py-2">
+    <header className="glass pointer-events-auto flex flex-wrap items-center gap-3 rounded-2xl px-4 py-2 max-sm:gap-1 max-sm:px-2">
       <div className="flex items-center gap-2">
         <img src="/favicon.svg" alt="" className="h-7 w-7" />
         <h1 className="text-[0.98rem] font-semibold tracking-wide text-white">
@@ -67,7 +67,7 @@ export function TopBar() {
         </h1>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 max-sm:order-2 max-sm:w-full max-sm:flex-wrap max-sm:gap-1 max-sm:[&>.btn]:flex-1 max-sm:[&>.btn]:px-1 max-sm:[&>.btn]:text-xs max-sm:[&_svg]:hidden">
         <button type="button" className="btn btn-primary" onClick={picker.open} disabled={busy}>
           <UploadIcon /> Upload music
         </button>
@@ -88,7 +88,7 @@ export function TopBar() {
         {picker.input}
       </div>
 
-      <div role="group" aria-label="View" className="flex items-center gap-1 rounded-xl bg-white/5 p-1" data-testid="view-switch">
+      <div role="group" aria-label="View" className="flex items-center gap-1 rounded-xl bg-white/5 p-1 max-sm:order-3 max-sm:w-full max-sm:[&>button]:flex-1" data-testid="view-switch">
         {VIEW_OPTIONS.map((option) => (
           <button
             key={option.id}
@@ -105,7 +105,7 @@ export function TopBar() {
         ))}
       </div>
 
-      <div role="radiogroup" aria-label="Visualization preset" className="flex items-center gap-1 rounded-xl bg-white/5 p-1">
+      <div role="radiogroup" aria-label="Visualization preset" className="flex items-center gap-1 rounded-xl bg-white/5 p-1 max-sm:order-4 max-sm:w-full max-sm:[&>button]:flex-1 max-sm:[&>button]:px-1 max-sm:[&>button]:text-[10px]">
         {PRESET_ORDER.map((id) => (
           <button
             key={id}

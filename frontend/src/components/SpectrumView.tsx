@@ -2,8 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from '
 import { audioEngine } from '../app/controller'
 import { registerProbe } from '../app/diagnostics'
 import {
-  DEFAULT_SPECTRUM_OPTIONS,
-  FftSpectrum,
+  type FftSpectrum,
   OCTAVE_BANDS_HZ,
   SPECTRUM_FLOOR_DB,
   SPECTRUM_MIN_HZ,
@@ -14,10 +13,15 @@ import {
   spectrumTopHz,
   type SpectrumChannels,
 } from '../audio/analysis/spectrum'
-import type { SpectrumSource } from '../audio/graph'
+import { spectrumGroup, SpectrumSignal, WAVE_MS } from '../audio/analysis/spectrumSignal'
+import { paletteFor } from '../instruments/palettes'
 import { driveAnalysis } from '../scenes/analysisDriver'
+import { markerInk, SpectrumScene } from '../scenes/spectrumScene'
+import { useLiveStore } from '../state/liveStore'
 import { usePlayerStore } from '../state/playerStore'
+import { useSettingsStore } from '../state/settingsStore'
 import { useStemsStore } from '../state/stemsStore'
+import { useUiStore } from '../state/uiStore'
 
 const TOP_DB = 0
 const BOTTOM_DB = -120
@@ -46,7 +50,7 @@ function bandName(hz: number): string {
   return hz >= 1000 ? `${hz / 1000} kHz` : `${hz} Hz`
 }
 
-function draw(
+function drawFlat(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
@@ -132,18 +136,36 @@ function draw(
   ctx.fill()
 }
 
-/**
- * The FFT spectrum of the whole signal or of one part, drawn on a 2D canvas.
- * It reads the same pre-mute stereo analysers as the Soundstage, so it is
- * independent of volume, mute and solo, and it never changes the audio.
- */
 export function SpectrumView() {
   const stems = useStemsStore((s) => s.stems)
   const track = usePlayerStore((s) => s.track)
   const status = usePlayerStore((s) => s.status)
-  const sources = useMemo<SpectrumSource[]>(() => (track ? audioEngine.spectrumSources() : []), [stems, track])
+  const assignments = useLiveStore((s) => s.appliedAssignments)
+  const theme = useSettingsStore((s) => s.theme)
+  const labels = useSettingsStore((s) => s.showLabels)
+  const glow = useSettingsStore((s) => s.bloomIntensity)
+  const reset = useUiStore((s) => s.cameraResetToken)
+  const focus = useUiStore((s) => s.focusToken)
+  const [flat, setFlat] = useState(false)
+  const scene = useRef<SpectrumScene | null>(null)
+  // Only a new track/rig or a Studio remap replaces taps. Preserve paused frames on mute and solo.
+  const signals = useMemo(() => track
+    ? audioEngine.spectrumSources().map((s) => new SpectrumSignal(s, audioEngine.context.sampleRate))
+    : [], [track, assignments])
   const [sourceId, setSourceId] = useState('')
-  const source = sources.find((s) => s.id === sourceId) ?? sources[0] ?? null
+  const { mix, selected, parts } = spectrumGroup(signals, sourceId)
+  const source = selected?.source
+  const layers = parts.map((signal, i) => {
+    const stem = stems.find((s) => s.id === signal.source.id)
+    const color = paletteFor(theme, stem?.kind ?? 'mix').primary
+    return { signal, number: i + 1, color, ink: markerInk(color), visible: stem?.visible ?? true }
+  })
+  const combined = selected === mix
+  const lastFocus = useRef(focus)
+  useEffect(() => {
+    if (focus !== lastFocus.current) setSourceId(useStemsStore.getState().selectedId ?? '')
+    lastFocus.current = focus
+  }, [focus])
   const stereo = (source?.tap.channels ?? 1) === 2
   const [channels, setChannels] = useState<SpectrumChannels>('combined')
   const [hold, setHold] = useState(true)
@@ -152,27 +174,26 @@ export function SpectrumView() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const id = useId()
-  const sampleRate = source ? audioEngine.context.sampleRate : 44100
+  const sampleRate = selected?.fft.sampleRate ?? 44100
   const topHz = spectrumTopHz(sampleRate)
   const inspectHz = positionToFreq(inspectStep / SLIDER_STEPS, SPECTRUM_MIN_HZ, topHz)
   const effectiveChannels: SpectrumChannels = stereo ? channels : 'combined'
-  const options = useRef({ channels: effectiveChannels, hold, inspectHz })
-  options.current = { channels: effectiveChannels, hold, inspectHz }
-  const live = useRef<{ spectrum: FftSpectrum | null; frames: number; drawMs: number; sourceId: string | null }>({
-    spectrum: null,
-    frames: 0,
-    drawMs: 0,
-    sourceId: null,
-  })
+  const display = { channels: effectiveChannels, hold, inspectHz, mix, selected, layers, labels, glow }
+  const options = useRef(display)
+  options.current = display
+  const live = useRef({ frames: 0, drawMs: 0 })
 
-  const tap = source?.tap ?? null
-  const sourceKey = source?.id ?? null
+  useEffect(() => {
+    scene.current?.controls.reset()
+  }, [reset])
 
   useEffect(() => {
     const canvas = canvasRef.current
     const wrap = wrapRef.current
-    const ctx = canvas?.getContext('2d') ?? null
+    const ctx = canvas?.getContext('2d', { alpha: false }) ?? null
     if (!canvas || !wrap || !ctx) return
+    const chart = flat ? null : new SpectrumScene(canvas)
+    scene.current = chart
     const size = { width: 0, height: 0, dpr: 1 }
     const resize = () => {
       const rect = wrap.getBoundingClientRect()
@@ -185,18 +206,16 @@ export function SpectrumView() {
     resize()
     const observer = new ResizeObserver(resize)
     observer.observe(wrap)
-    const bins = tap ? tap.left.fftSize / 2 : 0
-    const spectrum = tap ? new FftSpectrum(audioEngine.context.sampleRate, tap.left.fftSize, tap.right ? 2 : 1) : null
-    const leftRaw = new Float32Array(bins)
-    const rightRaw = tap?.right ? new Float32Array(bins) : null
     const cols = { combined: new Float32Array(4096), left: new Float32Array(4096), right: new Float32Array(4096), hold: new Float32Array(4096) }
     const bands = new Float32Array(OCTAVE_BANDS_HZ.length)
     const state = live.current
-    state.spectrum = spectrum
-    state.sourceId = sourceKey
     state.frames = 0
+    state.drawMs = 0
     let last = performance.now()
     let lastReadout = 0
+    let lastSignal: SpectrumSignal | undefined
+    let fpsStart = last
+    let fpsFrames = 0
     let raf = 0
     const frame = (now: number) => {
       const dt = Math.min(Math.max((now - last) / 1000, 0), 0.5)
@@ -205,22 +224,32 @@ export function SpectrumView() {
       const engineState = audioEngine.getState()
       const running = engineState === 'playing' || engineState === 'live'
       const t0 = performance.now()
-      if (spectrum && tap && running) {
-        tap.left.getFloatFrequencyData(leftRaw)
-        if (rightRaw && tap.right) tap.right.getFloatFrequencyData(rightRaw)
-        spectrum.process(leftRaw, rightRaw, dt, DEFAULT_SPECTRUM_OPTIONS)
+      const o = options.current
+      const spectrum = o.selected?.fft ?? null
+      if (running) {
+        for (const signal of signals) signal.update(dt)
       }
-      const top = spectrum?.topHz ?? 22000
       ctx.setTransform(size.dpr, 0, 0, size.dpr, 0, 0)
-      draw(ctx, size.width, size.height, spectrum, cols, options.current, top)
+      if (chart && o.mix && o.selected) {
+        chart.controls.rotateSpeed = 0.55 * Math.max(0.1, useSettingsStore.getState().cameraSpeed)
+        chart.draw(ctx, size.width, size.height, o.mix, o.selected, o.layers, o)
+      } else {
+        drawFlat(ctx, size.width, size.height, spectrum, cols, o, spectrum?.topHz ?? 22000)
+      }
       state.drawMs = state.drawMs * 0.9 + (performance.now() - t0) * 0.1
       state.frames++
-      if (spectrum && now - lastReadout > READOUT_MS) {
+      fpsFrames++
+      if (now - fpsStart >= 1000) {
+        useUiStore.getState().setFps(1000 * fpsFrames / (now - fpsStart))
+        fpsStart = now
+        fpsFrames = 0
+      }
+      if (spectrum && (lastSignal !== o.selected || now - lastReadout > READOUT_MS)) {
+        lastSignal = o.selected
         lastReadout = now
-        const o = options.current
         spectrum.bandLevels(OCTAVE_BANDS_HZ, bands)
         setReadout({
-          peak: spectrum.peak(),
+          peak: o.selected.peak,
           inspectHz: o.inspectHz,
           inspectDb: spectrum.levelAt(o.inspectHz),
           inspectLeft: spectrum.rightDb ? spectrum.levelAt(o.inspectHz, 'left') : null,
@@ -236,20 +265,28 @@ export function SpectrumView() {
     return () => {
       cancelAnimationFrame(raf)
       observer.disconnect()
-      state.spectrum = null
+      chart?.controls.dispose()
+      scene.current = null
       setReadout(null)
     }
-  }, [tap, sourceKey])
+  }, [signals, flat])
 
   useEffect(
     () =>
       registerProbe('spectrum', () => {
         const s = live.current
-        const sp = s.spectrum
+        const { selected, mix, layers } = options.current
+        const sp = selected?.fft
         const round = (v: number) => Math.round(v * 100) / 100
         return {
-          sourceId: s.sourceId,
-          sources: sources.map((x) => ({ id: x.id, label: x.label, channels: x.tap.channels })),
+          sourceId: selected?.source.id ?? null,
+          sources: signals.map(({ source: x }) => ({ id: x.id, label: x.label, channels: x.tap.channels })),
+          mixId: mix?.source.id ?? null,
+          amplitude: mix?.amplitude ?? 0,
+          layers: layers.map(({ signal, color, visible }) => ({
+            id: signal.source.id, color, visible, peak: signal.peak, amplitude: signal.amplitude,
+          })),
+          camera: scene.current?.pose ?? null,
           channels: options.current.channels,
           frames: s.frames,
           drawMs: round(s.drawMs),
@@ -265,43 +302,52 @@ export function SpectrumView() {
           bands: sp ? Array.from(sp.bandLevels(), round) : [],
         }
       }),
-    [sources],
+    [signals],
   )
 
   const silent = !readout || readout.total <= SPECTRUM_FLOOR_DB + 0.5
   const peakText = readout?.peak && !silent ? `${formatFrequency(readout.peak.hz)} at ${formatLevel(readout.peak.db)}` : 'no signal'
   const paused = track !== null && status !== 'playing' && status !== 'live'
   const description = source
-    ? `Frequency spectrum of ${source.label}. Loudest: ${peakText}. Total level: ${readout ? formatLevel(readout.total) : 'not measured yet'}.`
+    ? `${flat ? '' : `3D waveforms: ${layers.filter((l) => l.visible).map((l) => l.signal.source.label).join(', ') || 'hidden'}. Time panel: ${mix.source.label}, last ${WAVE_MS} milliseconds. `}Frequency spectrum of ${source.label}. Loudest: ${peakText}. Total level: ${readout ? formatLevel(readout.total) : 'not measured yet'}.`
     : 'Frequency spectrum. Nothing is loaded.'
 
   const onPointer = (e: PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect()
-    const pos = (e.clientX - rect.left - 40) / Math.max(1, rect.width - 50)
-    if (pos < 0 || pos > 1) return
+    if (e.type === 'pointermove' && e.buttons) return
+    const pos = flat ? (e.clientX - rect.left - 40) / Math.max(1, rect.width - 50)
+      : scene.current?.inspect(e.clientX - rect.left, e.clientY - rect.top)
+    if (pos == null || pos < 0 || pos > 1) return
     setInspectStep(Math.round(pos * SLIDER_STEPS))
   }
 
   return (
     <section
       aria-labelledby={`${id}-title`}
-      className="glass pointer-events-auto flex h-full min-h-0 w-full min-w-0 flex-col gap-2 rounded-2xl p-3"
+      className="glass pointer-events-auto flex h-full min-h-0 w-full min-w-0 flex-col gap-2 overflow-y-auto rounded-2xl p-3 [&>*]:shrink-0"
       data-testid="spectrum-view"
     >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <h2 id={`${id}-title`} className="text-sm font-semibold">
-          Spectrum
-        </h2>
-        {sources.length > 0 && (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 md:max-xl:pr-9">
+        <h2 id={`${id}-title`} className="text-sm font-semibold">Spectrum</h2>
+        <div className="flex gap-1 rounded-lg bg-white/5 p-0.5" role="group" aria-label="Spectrum display">
+          {['3D', 'Flat'].map((label, i) => (
+            <button key={label} type="button" aria-pressed={flat === (i === 1)} onClick={() => setFlat(i === 1)}
+              className="rounded-md px-3 py-1 text-xs text-white/70 aria-pressed:bg-sky-400/20 aria-pressed:text-sky-100">
+              {label}
+            </button>
+          ))}
+        </div>
+        {source && (
           <label className="flex min-w-0 items-center gap-2 text-xs text-white/75">
             Signal
             <select
               className="min-w-0 rounded-md border border-white/15 bg-black/40 px-2 py-1 text-xs text-white"
-              value={source?.id ?? ''}
+              aria-describedby={`${id}-signal-note`}
+              value={source.id}
               onChange={(e) => setSourceId(e.target.value)}
               data-testid="spectrum-source"
             >
-              {sources.map((s) => (
+              {signals.map(({ source: s }) => (
                 <option key={s.id} value={s.id}>
                   {s.label}
                 </option>
@@ -309,15 +355,34 @@ export function SpectrumView() {
             </select>
           </label>
         )}
-        {source && <span className="min-w-0 text-xs text-white/55">{source.note}</span>}
+        {!flat && <button type="button" className="btn ml-auto px-2 py-1 text-xs" onClick={() => scene.current?.controls.reset()}>Reset view</button>}
       </div>
 
-      <div ref={wrapRef} className="relative min-h-[140px] flex-1">
+      <div ref={wrapRef} className="relative min-h-[245px] flex-1">
         <canvas
           ref={canvasRef}
-          className="absolute inset-0 h-full w-full rounded-lg"
+          className={`absolute inset-0 h-full w-full rounded-xl ${flat ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
           role="img"
           aria-label={description}
+          aria-describedby={flat ? undefined : `${id}-camera`}
+          tabIndex={flat ? undefined : 0}
+          onKeyDown={(e) => {
+            const controls = scene.current?.controls
+            if (!controls || e.ctrlKey || e.metaKey || e.altKey) return
+            switch (e.key) {
+              case 'ArrowLeft': controls.rotateLeft(0.1); break
+              case 'ArrowRight': controls.rotateLeft(-0.1); break
+              case 'ArrowDown': controls.rotateUp(-0.1); break
+              case 'ArrowUp': controls.rotateUp(0.1); break
+              case '+':
+              case '=': controls.dollyIn(0.9); break
+              case '-': controls.dollyOut(0.9); break
+              case 'Home': controls.reset(); break
+              default: return
+            }
+            e.preventDefault()
+            e.stopPropagation()
+          }}
           onPointerMove={onPointer}
           onPointerDown={onPointer}
           data-testid="spectrum-canvas"
@@ -327,13 +392,38 @@ export function SpectrumView() {
             Load a song, the demo or a live input to see its spectrum.
           </p>
         )}
-        <p className="pointer-events-none absolute right-3 top-2 text-[10px] text-white/50" aria-hidden="true">
-          dBFS / Hz
-        </p>
+        {source && (
+          <p className={`pointer-events-none absolute top-2 text-[11px] text-white/60 ${flat ? 'right-3' : 'left-3'}`} aria-hidden="true">
+            {flat ? 'dBFS / Hz' : 'Drag to rotate · Scroll to zoom'}
+          </p>
+        )}
+        {!flat && <span id={`${id}-camera`} className="sr-only">Arrow keys rotate. Plus and minus zoom. Home resets the view.</span>}
       </div>
 
       {source && (
         <>
+          {!flat && (
+            <div role="group" aria-label="Inspect a waveform" className="flex max-h-20 flex-wrap gap-1 overflow-y-auto" data-testid="spectrum-layers">
+              {layers.map(({ signal, color, ink, number, visible }) => (
+                <button
+                  type="button"
+                  key={signal.source.id}
+                  aria-pressed={selected === signal}
+                  disabled={signals.length === 1}
+                  className="flex max-w-full items-center gap-1.5 rounded-full border border-white/10 bg-white/[.03] px-2 py-1 text-xs hover:bg-white/10 aria-pressed:border-white/60"
+                  onClick={() => setSourceId(selected === signal ? '' : signal.source.id)}
+                >
+                  <span className="grid h-4 min-w-4 place-items-center rounded-full text-[10px] font-bold" style={{ background: color, color: ink }}>{number}</span>
+                  <span className="truncate">{signal.source.id === 'live' ? 'Live mix' : signal.source.label}</span>
+                  {!visible && <span className="text-white/65">hidden</span>}
+                </button>
+              ))}
+            </div>
+          )}
+          <p id={`${id}-signal-note`} className="text-[11px] text-white/65">
+            {source.note}. {!flat && `Time: ${mix.source.label}, last ${WAVE_MS} ms. Waves scaled for visibility.`}
+            {!flat && !combined && ' Select the part again to see all.'}
+          </p>
           <div className="flex flex-wrap items-end gap-x-4 gap-y-2 text-xs">
             <fieldset className="flex items-center gap-3" disabled={!stereo}>
               <legend className="float-left mr-1 text-white/60">Channels{stereo ? '' : ' (mono signal)'}</legend>
@@ -343,7 +433,7 @@ export function SpectrumView() {
               </label>
               <label className="flex items-center gap-1">
                 <input type="radio" name={`${id}-channels`} checked={effectiveChannels === 'split'} onChange={() => setChannels('split')} />
-                Left and right
+                <span><span className="text-sky-300">Left</span> and <span className="text-pink-300">right</span></span>
               </label>
             </fieldset>
             <label className="flex items-center gap-1">
@@ -367,7 +457,7 @@ export function SpectrumView() {
             </label>
           </div>
           <output htmlFor={`${id}-inspect`} aria-live="off" className="block text-xs text-white/85" data-testid="spectrum-readout">
-            <span className="text-amber-200">{formatFrequency(inspectHz)}</span>:{' '}
+            <span className="text-amber-200">{formatFrequency(readout?.inspectHz ?? inspectHz)}</span>:{' '}
             {readout ? formatLevel(readout.inspectDb) : 'not measured yet'}
             {readout && readout.inspectLeft !== null && readout.inspectRight !== null && (
               <span className="text-white/60">
@@ -379,7 +469,7 @@ export function SpectrumView() {
             <span className="text-white/60"> · Total: {readout ? formatLevel(readout.total) : 'not measured yet'}</span>
             {paused && <span className="text-white/60"> · Paused: showing the last measurement</span>}
           </output>
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto border-t border-white/10 pt-1">
             <table className="w-full min-w-[28rem] text-center text-[11px] tabular-nums" data-testid="spectrum-bands">
               <caption className="pb-1 text-left text-white/60">
                 Octave bands of {source.label}, dBFS (total power in each band)
@@ -409,7 +499,7 @@ export function SpectrumView() {
               </tbody>
             </table>
           </div>
-          <p className="text-[11px] text-white/50">
+          <p className="text-[11px] text-white/55">
             {source.tap.left.fftSize}-point FFT, Blackman window, {(sampleRate / source.tap.left.fftSize).toFixed(1)} Hz per bin, up to{' '}
             {formatFrequency(topHz)}. A full-scale sine wave reads 0 dBFS. Measured before mute, solo and volume, so the
             view never changes what you hear.

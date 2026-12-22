@@ -27,7 +27,7 @@ Music Universe 3D turns a song into a living 3D galaxy. You upload a music file.
 - **Change the look while the music plays.** Three presets (Cosmic Symphony, Neon Energy and Harmonic Crystal) and sliders for particle density, animation strength, glow, camera speed, sensitivity, colour theme and scene detail.
 - **Try it without the AI.** The *Demo signals* button plays a generated 32-second test piece with six separate parts. It is meant for checking how each shape responds. It does not replace AI separation of real music.
 - **See where each part sits in the mix.** The *Soundstage* view places every part by its stereo position, its frequency range and an estimated depth. See [Soundstage view](#soundstage-view).
-- **Read the frequency spectrum.** The *Spectrum* view shows a calibrated FFT spectrum from 20 Hz to 22 kHz in dBFS, for the whole signal or any single part or input channel, with a text readout and an octave-band table. It works for files, separated songs, the demo and every live mode. See [Spectrum view](#spectrum-view).
+- **See the sound in 3D.** In *Spectrum*, follow each available instrument or voice as a coloured wave. Select a name to read its level at any frequency, or choose *Flat* for a detailed chart. This works for files, the demo and every live mode. See [Spectrum view](#spectrum-view).
 - **Show a live input in three ways.** *Live Mix* shows a microphone, audio interface, mixing desk or DAW output as one mix. *Live AI* estimates vocals, drums, bass and other on this computer. *Live Studio* maps separate inputs to instruments you name, in the browser or through the local audio bridge. Live input is analysed only: never recorded, sent to another computer or played back. See [Live input](#live-input).
 
 | Separation in progress | Instrument selected | Harmonic Crystal preset |
@@ -84,20 +84,28 @@ The demo song is now rendered in stereo with known placement, so the Soundstage 
 
 ## Spectrum view
 
-Switch the top bar to *Spectrum*, or press `V` until it is selected, to see how loud each frequency is right now. Changing the view never pauses, restarts or changes the sound, and the analysis for the other views keeps running.
+Choose **Spectrum** at the top, or press `V` until it is selected. The view opens in **3D**. Switching views, moving the camera and selecting a wave leave playback and live capture running.
 
-![The Spectrum view of a real song, with the readout and the octave-band table](docs/images/spectrum-song.png)
+![Six named waves in the demo, with a blue frequency panel and a red time panel](docs/images/spectrum-3d.png)
 
-| One separated part, left and right | Live AI parts | Narrow window (720 px) |
+**Follow a sound.** The blue panel shows the whole mix in white, with the available parts in colour. A dot marks each part's strongest frequency. Follow its line to the numbered wave. Close peaks share space, so the waves spread apart for readability while the dots stay at the measured frequencies. The strongest frequency can change as a person sings or an instrument plays. It need not be the note being played.
+
+**Read the waves.** The red panel shows the last 32 milliseconds of the whole mix. Each numbered wave shows the samples from one part over the same interval. Wave heights adjust separately to make quiet details visible. Use the frequency panel or the numbers below it to compare levels. A file without separation or a Live Mix input gets one wave for the whole signal. Live AI opens with the delayed mix aligned with its parts; *Live input (now)* shows the incoming audio on its own.
+
+**Explore.** Select a numbered name to highlight it and read its levels. Select it again to return to the mix. The eye in the Instruments panel hides a wave and leaves the sound unchanged. Drag to rotate, right-drag to pan, scroll or pinch to zoom, and use **Reset view** or `R` to return. With the chart focused, use the arrow keys to rotate, `+` and `-` to zoom and `Home` to reset. Pause a song to inspect the last reading. Choose **Flat** for a larger, straight-on frequency chart.
+
+| Flat: one separated part, left and right | Flat: Live AI | 3D on a narrow screen |
 |---|---|---|
-| ![The spectrum of one separated part with separate left and right lines](docs/images/spectrum-stereo.png) | ![The spectrum of a part separated live by the AI](docs/images/spectrum-live-ai.png) | ![The Spectrum view in a 720-pixel-wide window](docs/images/spectrum-narrow.png) |
+| ![The spectrum of one separated part with separate left and right lines](docs/images/spectrum-stereo.png) | ![The spectrum of a part separated live by the AI](docs/images/spectrum-live-ai.png) | ![The 3D chart and its six labelled buttons at 390 pixels wide](docs/images/spectrum-3d-narrow.png) |
+
+### Reading the frequency panel and Flat chart
 
 - **Left to right** is frequency on a logarithmic scale, from 20 Hz to 22 kHz, or to half the sample rate when that is lower.
 - **Bottom to top** is level in dBFS, from -120 to 0. A full-scale sine wave reads 0 dBFS, so a tone at half the full amplitude reads -6 dBFS.
 - **Signal** chooses what is measured: all parts together, or one part. For a song that is each separated part; for the demo each test part; for Live AI the input as it arrives, the whole input lined up with the parts, and each separated part; for Live Studio each instrument you assigned.
 - **Channels**: *Combined* shows the average power of left and right, so sounds in opposite phase on the two sides keep their energy instead of cancelling out. *Left and right* draws both sides as separate lines.
 - **Peak hold** keeps the highest level of each frequency for 1.5 seconds.
-- **Inspect frequency**: a slider, or the pointer over the chart, reads the level at one frequency. The readout also names the loudest frequency and the total level. It updates four times a second and is not announced on every change.
+- **Inspect frequency**: a slider, or the pointer over the blue panel or Flat chart, reads the level at one frequency. The readout also names the loudest frequency and the total level. It updates four times a second and is not announced on every change.
 - An **octave-band table** gives the same information as text: the summed power from 31.5 Hz to 16 kHz.
 
 How it is measured: the Web Audio analysers that already feed the Soundstage give an 8192-point FFT with a Blackman window, which is about 5.4 Hz per bin at 44.1 kHz. The view adds the calibration (so a sine reads its true level), averages power, never decibels, and smooths over 0.12 seconds. The reading of the loudest frequency sums the whole main lobe of the window, so a tone between two bins still reads its full level. The measurement is taken before mute, solo and the volume slider, so it shows the signal itself and never changes what you hear.
@@ -144,8 +152,8 @@ The screenshots use simulated inputs: a real song sent into the browser as a liv
 
 Live AI runs **Open-Unmix HQ** (`umxhq`) on overlapping four-second windows. The model needs both earlier and later sound to estimate each part. On Start the service measures the processing time and chooses how often to separate. The four parts and the delayed whole input start on the same audio sample. This is a delayed visual analysis, not an audio monitor.
 
-- **Delay on the test computer** (8 PyTorch threads, no GPU): the real-model test took 0.94 s per 4 s window. In Chromium's Spectrum view, with a real song as a simulated stereo feed, the service measured 1.09 s per window and processed every 1.75 s. The first part appeared 11.7 s after Start including setup. The app scheduled the parts **4.73 s behind the sound**. In 74.2 s there were no skipped input blocks, dropped results or late results. This measures the software, not interface latency or separation quality.
-- **Rendering can compete with separation.** With Chromium drawing the 3D scene on the CPU, a window took 3.2 s in one run. That left too little room for overlap, so the app explained why and continued as Live Mix. For the Universe screenshot above, we started in Spectrum, limited the browser to four logical processors and switched to 3D. All four parts were active, but the delay grew to 12.9 s, with 8 input blocks skipped, 3 results dropped and 8 late. Try staying in Spectrum on a busy computer. GPU speed was not measured.
+- **Delay on the test computer** (8 PyTorch threads, no GPU): the real-model test took 0.94 s per 4 s window. In Chromium's original flat Spectrum view, with a real song as a simulated stereo feed, the service measured 1.09 s per window and processed every 1.75 s. The first part appeared 11.7 s after Start including setup. The app scheduled the parts **4.73 s behind the sound**. In 74.2 s there were no skipped input blocks, dropped results or late results. This measures the software, not interface latency or separation quality.
+- **Rendering can compete with separation.** With Chromium drawing the Universe scene on the CPU, a window took 3.2 s in one run. That left too little room for overlap, so the app explained why and continued as Live Mix. For the Universe screenshot above, we started in the original flat Spectrum, limited the browser to four logical processors and switched to Universe. All four parts were active, but the delay grew to 12.9 s, with 8 input blocks skipped, 3 results dropped and 8 late. GPU speed was not measured.
 - **When the computer falls behind** the worklet skips new input after eight unacknowledged blocks, the browser skips sends above about 1 MiB queued, and the service skips old windows and keeps at most three waiting results. Late results are trimmed or dropped, with a small increase in delay. The bar reports skips, drops and late results.
 - **If Live AI stops** (the service stops, the model fails, or the connection drops), the same input continues as Live Mix without asking for permission again.
 - **One Live AI session at a time.** Live AI does not start while a song is being separated, because both need the same processor.
@@ -389,7 +397,7 @@ What the tests check:
 | Live AI service: message formats, choice of separation rate, contiguous output, bounded queues and skipping when too slow, one session at a time, no start during a song separation, local-only connections, and real Open-Unmix HQ inference | `backend\tests\test_live.py` |
 | Live AI in the browser: parts play a fixed delay behind the input and in the same frame as each other, the AI failing falls back to Live Mix without a new permission request, a missing model never asks for the microphone, stopping closes the connection and releases the input | `frontend\src\tests\liveModes.test.ts`, `frontend\src\tests\audioEngine.test.ts`, `frontend\e2e\livemodes.spec.ts` |
 | Live Studio: 32-channel mapping rules, four distinct browser tones, remapping and restart, an 8-channel bridge interface with channel names and a stereo pair, a silent channel, a device that disappears, switching between modes, files and the demo | `frontend\src\tests\liveModes.test.ts`, `frontend\e2e\livemodes.spec.ts`, `backend\tests\test_live.py` |
-| Spectrum: calibration (a sine reads its level in dBFS), tones between bins, opposite-phase stereo, octave bands, the frequency scale; in the browser known tones and levels, silence, left and right, every source of the demo, view changes without touching playback, narrow windows | `frontend\src\tests\spectrum.test.ts`, `frontend\e2e\spectrum.spec.ts`, `frontend\e2e\livemodes.spec.ts` |
+| Spectrum: calibration, stereo, octave bands, 32 ms snapshots and Live AI timing; in the browser known tones, silence, cancelling parts, labelled waves, camera, keyboard, 3D/Flat switching, demo, live inputs and narrow windows | `frontend\src\tests\spectrum.test.ts`, `frontend\src\tests\audioEngine.test.ts`, `frontend\e2e\spectrum.spec.ts`, `frontend\e2e\livemodes.spec.ts` |
 | Permissions-Policy header on pages and API responses | `backend\tests\test_api.py` |
 | Memory and GPU resources are released when changing songs | `frontend\src\tests\audioEngine.test.ts`, `frontend\e2e\app.spec.ts` |
 | Real song from upload to playback | `frontend\e2e\separation.spec.ts` |

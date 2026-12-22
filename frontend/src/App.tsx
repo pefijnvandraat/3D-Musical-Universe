@@ -28,7 +28,7 @@ export default function App() {
   const live = usePlayerStore((s) => s.track?.source === 'live')
   const jobIdle = useUiStore((s) => s.job.phase === 'idle' || s.job.phase === 'cancelled')
   const leftOpen = useUiStore((s) => s.leftPanelOpen)
-  const rightOpen = useUiStore((s) => s.rightPanelOpen)
+  const rightOpen = useUiStore((s) => s.viewMode === 'spectrum' ? s.spectrumSettingsOpen : s.rightPanelOpen)
   const togglePanel = useUiStore((s) => s.togglePanel)
   const soundstage = useUiStore((s) => s.viewMode === 'soundstage')
   const spectrum = useUiStore((s) => s.viewMode === 'spectrum')
@@ -49,8 +49,9 @@ export default function App() {
           </p>
         ) : spectrum ? (
           <p className="sr-only">
-            A frequency spectrum chart of the chosen signal. The Spectrum panel has a readout of the level at any frequency
-            you choose and a table with the level of each octave band.
+            In 3D, the left panel shows frequency, the right panel shows the waveform over time and the numbered
+            waves identify the available signals. Select a signal or switch to Flat for a detailed frequency chart.
+            A text readout and octave-band table give the levels.
           </p>
         ) : (
           <p className="sr-only">
@@ -68,8 +69,8 @@ export default function App() {
 
       <div className="pointer-events-none absolute inset-0 z-10 flex flex-col gap-3 p-3">
         <TopBar />
-        <div className="flex min-h-0 flex-1 items-start justify-between gap-3">
-          <div className="flex h-full min-h-0 flex-col gap-2">
+        <div className="relative flex min-h-0 flex-1 items-start justify-between gap-3">
+          <div className={`flex h-full min-h-0 flex-col gap-2 ${spectrum ? 'max-md:absolute max-md:left-0 max-md:z-10' : ''}`}>
             <button
               type="button"
               className="icon-btn glass pointer-events-auto"
@@ -95,11 +96,11 @@ export default function App() {
             </div>
           )}
           {spectrum && (
-            <div className="flex min-h-0 min-w-0 flex-1 self-stretch">
+            <div className="flex min-h-0 min-w-0 flex-1 self-stretch max-md:pt-10">
               <SpectrumView />
             </div>
           )}
-          <div className="flex max-h-full min-h-0 flex-col items-end gap-2">
+          <div className={`flex max-h-full min-h-0 flex-col items-end gap-2 ${spectrum ? 'max-xl:absolute max-xl:right-0 max-xl:z-10' : ''}`}>
             <button
               type="button"
               className="icon-btn glass pointer-events-auto"
