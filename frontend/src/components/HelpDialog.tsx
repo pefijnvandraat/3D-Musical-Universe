@@ -10,6 +10,7 @@ const SHORTCUTS: [string, string][] = [
   ['Esc', 'Clear the selection'],
   ['R', 'Reset the camera'],
   ['V', 'Switch between Universe, Soundstage and Spectrum'],
+  ['C', 'Hide or show all controls'],
   ['F', 'Full screen'],
   ['H', 'Open or close this help'],
 ]
@@ -91,6 +92,7 @@ export function HelpDialog() {
         <li>Frequency increases from left to right on a logarithmic scale. Bottom to top is level in dBFS: 0 dBFS is a full-scale tone, and every 6 dB is about half or double the signal.</li>
         <li>Choose the <strong>Signal</strong>: all parts together, or one separated part or input channel. Show left and right as separate lines, or combined. Combined uses the energy of both sides, so sounds in opposite phase do not cancel out.</li>
         <li>Move the pointer over the front of the waterfall or the floor, or use the <strong>Inspect frequency</strong> slider, to read one frequency. The readout also names the loudest part there. Peak hold keeps the highest level for 1.5 seconds. The table below lists the level and the loudest part per octave as text.</li>
+        <li>Select <strong>Legend, readings and octave table</strong> under the chart to fold that part away. The chart grows into the space. Select it again to bring the readings back. The choice is kept for 3D and Flat.</li>
         <li>The spectrum is measured before the volume and Mute, so it shows the signal itself. Changing the view, style or colour does not pause or change the sound.</li>
       </ul>
 
@@ -110,6 +112,7 @@ export function HelpDialog() {
         <li>Drag with the left mouse button to rotate. Scroll to zoom. Drag with the right mouse button to pan.</li>
         <li>Click a shape (or a name in the left panel) to select it. Use <em>Focus</em> to fly the camera to it.</li>
         <li><strong>Solo / Mute</strong> change what you hear. <strong>Show / Hide</strong> only changes what you see.</li>
+        <li>The panel buttons at the sides open and close the side panels. <strong>Hide controls</strong> (the sliders button at the top right, or C) hides all controls in every view, so the picture fills the window. Music and live input keep going. During live input, the live status and Stop stay in the corner. Select <strong>Show controls</strong> or press C to bring everything back as you left it.</li>
       </ul>
 
       <h3 className="mt-4 font-semibold text-white">Keyboard shortcuts</h3>

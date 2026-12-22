@@ -32,6 +32,7 @@ import { usePlayerStore } from '../state/playerStore'
 import { useSettingsStore } from '../state/settingsStore'
 import { useStemsStore } from '../state/stemsStore'
 import { useUiStore } from '../state/uiStore'
+import { ChevronIcon } from './icons'
 
 const TOP_DB = 0
 const BOTTOM_DB = -120
@@ -193,6 +194,9 @@ export function SpectrumView() {
   const glow = useSettingsStore((s) => s.bloomIntensity)
   const reset = useUiStore((s) => s.cameraResetToken)
   const focus = useUiStore((s) => s.focusToken)
+  const controlsHidden = useUiStore((s) => s.controlsHidden)
+  const detailsOpen = useUiStore((s) => s.spectrumDetailsOpen)
+  const setDetailsOpen = useUiStore((s) => s.setSpectrumDetailsOpen)
   const [flat, setFlat] = useState(false)
   const [style, setStyle] = useState<WaterfallStyle>('lines')
   const [colour, setColour] = useState<WaterfallColour>('loudest')
@@ -472,10 +476,12 @@ export function SpectrumView() {
   return (
     <section
       aria-labelledby={`${id}-title`}
-      className="glass pointer-events-auto flex h-full min-h-0 w-full min-w-0 flex-col gap-2 overflow-y-auto rounded-2xl p-3 [&>*]:shrink-0"
+      className={`pointer-events-auto flex h-full min-h-0 w-full min-w-0 flex-col [&>*]:shrink-0 ${
+        controlsHidden ? 'overflow-hidden bg-[#05030f]' : 'glass gap-2 overflow-y-auto rounded-2xl p-3'
+      }`}
       data-testid="spectrum-view"
     >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 md:max-xl:pr-9">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 md:max-xl:pr-9" hidden={controlsHidden}>
         <h2 id={`${id}-title`} className="text-sm font-semibold">Spectrum</h2>
         <div className="flex gap-1 rounded-lg bg-white/5 p-0.5" role="group" aria-label="Spectrum display">
           {['3D', 'Flat'].map((label, i) => (
@@ -504,7 +510,7 @@ export function SpectrumView() {
           </label>
         )}
         {!flat && source && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/75" data-testid="spectrum-waterfall-controls">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/75 max-md:contents" data-testid="spectrum-waterfall-controls">
           <label className="flex items-center gap-2">
             Style
             <select
@@ -552,7 +558,7 @@ export function SpectrumView() {
       <div ref={wrapRef} className="relative min-h-[245px] flex-1">
         <canvas
           ref={canvasRef}
-          className={`absolute inset-0 h-full w-full rounded-xl ${flat ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
+          className={`absolute inset-0 h-full w-full ${controlsHidden ? '' : 'rounded-xl'} ${flat ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
           role="img"
           aria-label={description}
           aria-describedby={flat ? undefined : `${id}-camera`}
@@ -584,7 +590,7 @@ export function SpectrumView() {
           </p>
         )}
         {source && (
-          <p className={`pointer-events-none absolute top-2 text-[11px] text-white/60 ${flat ? 'right-3' : 'left-3'}`} aria-hidden="true">
+          <p className={`pointer-events-none absolute text-[11px] text-white/60 ${flat ? `right-3 ${controlsHidden ? 'top-14' : 'top-2'}` : 'left-3 top-2'}`} aria-hidden="true">
             {flat ? 'dBFS / Hz' : 'Drag to rotate · Scroll to zoom'}
           </p>
         )}
@@ -592,146 +598,161 @@ export function SpectrumView() {
       </div>
 
       {source && (
-        <>
-          {!flat && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <div role="group" aria-label="Show one part" className="flex max-h-20 flex-wrap gap-1 overflow-y-auto" data-testid="spectrum-layers">
-                {layers.map((layer) => (
-                  <button
-                    type="button"
-                    key={layer.id}
-                    aria-pressed={selected.source.id === layer.id}
-                    disabled={!genuine}
-                    className="flex max-w-full items-center gap-1.5 rounded-full border border-white/10 bg-white/[.03] px-2 py-1 text-xs hover:bg-white/10 aria-pressed:border-white/60"
-                    onClick={() => setSourceId(selected.source.id === layer.id ? '' : layer.id)}
-                  >
-                    <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: layer.color }} aria-hidden="true" />
-                    <span className="truncate">{layer.label}</span>
-                    {!layer.visible && <span className="text-white/65">hidden</span>}
-                  </button>
-                ))}
-              </div>
-              {plan?.kind === 'level' && (
-                <div className="flex items-center gap-1.5 text-[11px] text-white/65" aria-hidden="true" data-testid="spectrum-heat-scale">
-                  <span>−120</span>
-                  <span className="h-2.5 w-28 rounded-full" style={{ background: HEAT_GRADIENT }} />
-                  <span>0 dBFS</span>
-                </div>
-              )}
-            </div>
-          )}
-          {!flat && plan && (
-            <p id={`${id}-colour-note`} className="text-[11px] text-white/65" data-testid="spectrum-colour-note">
-              {plan.kind === 'loudest' && 'Colour: the part that is loudest at that frequency and moment, brighter when louder. Grey: too quiet to tell, or a hidden part.'}
-              {plan.kind === 'parts' && 'Each part has its own see-through waterfall in its own colour.'}
-              {plan.kind === 'single' && genuine && `${plan.label} alone, in its own colour. Select it again to see all parts.`}
-              {plan.kind === 'single' && !genuine && `${plan.label}: this source has no separate parts, so it has one colour. No instruments are invented. Choose Level for a heat map.`}
-              {plan.kind === 'level' && `Colour: level of ${plan.label}, from dark (−120 dBFS) to bright (0 dBFS).`}
-            </p>
-          )}
-          <p id={`${id}-signal-note`} className="text-[11px] text-white/65">
-            {source.note}. {!flat && timeNote}
-            {paused && !flat && ' Paused: the waterfall stands still.'}
-          </p>
-          <div className="flex flex-wrap items-end gap-x-4 gap-y-2 text-xs">
-            <fieldset className="flex items-center gap-3" disabled={!stereo}>
-              <legend className="float-left mr-1 text-white/60">Channels{stereo ? '' : ' (mono signal)'}</legend>
-              <label className="flex items-center gap-1">
-                <input type="radio" name={`${id}-channels`} checked={effectiveChannels === 'combined'} onChange={() => setChannels('combined')} />
-                Combined
-              </label>
-              <label className="flex items-center gap-1">
-                <input type="radio" name={`${id}-channels`} checked={effectiveChannels === 'split'} onChange={() => setChannels('split')} />
-                <span><span className="text-sky-300">Left</span> and <span className="text-pink-300">right</span></span>
-              </label>
-            </fieldset>
-            <label className="flex items-center gap-1">
-              <input type="checkbox" checked={hold} onChange={(e) => setHold(e.target.checked)} />
-              Peak hold
-            </label>
-            <label className="flex min-w-[12rem] flex-1 items-center gap-2">
-              <span className="whitespace-nowrap">Inspect frequency</span>
-              <input
-                id={`${id}-inspect`}
-                type="range"
-                className="min-w-0 flex-1"
-                min={0}
-                max={SLIDER_STEPS}
-                step={1}
-                value={inspectStep}
-                aria-valuetext={formatFrequency(inspectHz)}
-                onChange={(e) => setInspectStep(Number(e.target.value))}
-                data-testid="spectrum-inspect"
-              />
-            </label>
-          </div>
-          <output htmlFor={`${id}-inspect`} aria-live="off" className="block text-xs text-white/85" data-testid="spectrum-readout">
-            <span className="text-amber-200">{formatFrequency(readout?.inspectHz ?? inspectHz)}</span>:{' '}
-            {readout ? formatLevel(readout.inspectDb) : 'not measured yet'}
-            {readout && readout.inspectLeft !== null && readout.inspectRight !== null && (
-              <span className="text-white/60">
-                {' '}
-                (left {formatLevel(readout.inspectLeft)}, right {formatLevel(readout.inspectRight)})
-              </span>
-            )}
-            {split && <span className="text-white/60"> · Loudest part here: {ownerName ?? 'none'}</span>}
-            <span className="text-white/60"> · Loudest: {peakText}</span>
-            <span className="text-white/60"> · Total: {readout ? formatLevel(readout.total) : 'not measured yet'}</span>
-            {paused && <span className="text-white/60"> · Paused: showing the last measurement</span>}
-          </output>
-          <div className="overflow-x-auto border-t border-white/10 pt-1">
-            <table className="w-full min-w-[28rem] text-center text-[11px] tabular-nums" data-testid="spectrum-bands">
-              <caption className="pb-1 text-left text-white/60">
-                Octave bands of {source.label}, dBFS (total power in each band)
-              </caption>
-              <thead>
-                <tr>
-                  <th scope="row" className="text-left font-normal text-white/60">
-                    Band
-                  </th>
-                  {OCTAVE_BANDS_HZ.map((hz) => (
-                    <th key={hz} scope="col" className="font-normal text-white/60">
-                      {bandName(hz)}
-                    </th>
+        <details
+          className="group"
+          open={detailsOpen}
+          onToggle={(e) => setDetailsOpen(e.currentTarget.open)}
+          hidden={controlsHidden}
+          data-testid="spectrum-details"
+        >
+          <summary
+            className="flex min-h-6 w-fit cursor-pointer list-none items-center gap-1.5 rounded-md pr-2 text-xs text-white/75 hover:text-white [&::-webkit-details-marker]:hidden"
+            data-testid="spectrum-details-toggle"
+          >
+            <ChevronIcon className="transition-transform group-open:rotate-90" />
+            {flat ? 'Readings and octave table' : 'Legend, readings and octave table'}
+          </summary>
+          <div className="mt-1 flex flex-col gap-2">
+            {!flat && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <div role="group" aria-label="Show one part" className="flex max-h-20 flex-wrap gap-1 overflow-y-auto" data-testid="spectrum-layers">
+                  {layers.map((layer) => (
+                    <button
+                      type="button"
+                      key={layer.id}
+                      aria-pressed={selected.source.id === layer.id}
+                      disabled={!genuine}
+                      className="flex max-w-full items-center gap-1.5 rounded-full border border-white/10 bg-white/[.03] px-2 py-1 text-xs hover:bg-white/10 aria-pressed:border-white/60"
+                      onClick={() => setSourceId(selected.source.id === layer.id ? '' : layer.id)}
+                    >
+                      <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: layer.color }} aria-hidden="true" />
+                      <span className="truncate">{layer.label}</span>
+                      {!layer.visible && <span className="text-white/65">hidden</span>}
+                    </button>
                   ))}
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <th scope="row" className="text-left font-normal text-white/60">
-                    Level
-                  </th>
-                  {OCTAVE_BANDS_HZ.map((hz, i) => {
-                    const db = readout?.bands[i] ?? SPECTRUM_FLOOR_DB
-                    return <td key={hz}>{db <= SPECTRUM_FLOOR_DB + 0.5 ? '—' : db.toFixed(1)}</td>
-                  })}
-                </tr>
-                {split && (
-                  <tr data-testid="spectrum-band-owners">
-                    <th scope="row" className="whitespace-nowrap text-left font-normal text-white/60">
-                      Loudest part
+                </div>
+                {plan?.kind === 'level' && (
+                  <div className="flex items-center gap-1.5 text-[11px] text-white/65" aria-hidden="true" data-testid="spectrum-heat-scale">
+                    <span>−120</span>
+                    <span className="h-2.5 w-28 rounded-full" style={{ background: HEAT_GRADIENT }} />
+                    <span>0 dBFS</span>
+                  </div>
+                )}
+              </div>
+            )}
+            {!flat && plan && (
+              <p id={`${id}-colour-note`} className="text-[11px] text-white/65" data-testid="spectrum-colour-note">
+                {plan.kind === 'loudest' && 'Colour: the part that is loudest at that frequency and moment, brighter when louder. Grey: too quiet to tell, or a hidden part.'}
+                {plan.kind === 'parts' && 'Each part has its own see-through waterfall in its own colour.'}
+                {plan.kind === 'single' && genuine && `${plan.label} alone, in its own colour. Select it again to see all parts.`}
+                {plan.kind === 'single' && !genuine && `${plan.label}: this source has no separate parts, so it has one colour. No instruments are invented. Choose Level for a heat map.`}
+                {plan.kind === 'level' && `Colour: level of ${plan.label}, from dark (−120 dBFS) to bright (0 dBFS).`}
+              </p>
+            )}
+            <p id={`${id}-signal-note`} className="text-[11px] text-white/65">
+              {source.note}. {!flat && timeNote}
+              {paused && !flat && ' Paused: the waterfall stands still.'}
+            </p>
+            <div className="flex flex-wrap items-end gap-x-4 gap-y-2 text-xs">
+              <fieldset className="flex items-center gap-3" disabled={!stereo}>
+                <legend className="float-left mr-1 text-white/60">Channels{stereo ? '' : ' (mono signal)'}</legend>
+                <label className="flex items-center gap-1">
+                  <input type="radio" name={`${id}-channels`} checked={effectiveChannels === 'combined'} onChange={() => setChannels('combined')} />
+                  Combined
+                </label>
+                <label className="flex items-center gap-1">
+                  <input type="radio" name={`${id}-channels`} checked={effectiveChannels === 'split'} onChange={() => setChannels('split')} />
+                  <span><span className="text-sky-300">Left</span> and <span className="text-pink-300">right</span></span>
+                </label>
+              </fieldset>
+              <label className="flex items-center gap-1">
+                <input type="checkbox" checked={hold} onChange={(e) => setHold(e.target.checked)} />
+                Peak hold
+              </label>
+              <label className="flex min-w-[12rem] flex-1 items-center gap-2">
+                <span className="whitespace-nowrap">Inspect frequency</span>
+                <input
+                  id={`${id}-inspect`}
+                  type="range"
+                  className="min-w-0 flex-1"
+                  min={0}
+                  max={SLIDER_STEPS}
+                  step={1}
+                  value={inspectStep}
+                  aria-valuetext={formatFrequency(inspectHz)}
+                  onChange={(e) => setInspectStep(Number(e.target.value))}
+                  data-testid="spectrum-inspect"
+                />
+              </label>
+            </div>
+            <output htmlFor={`${id}-inspect`} aria-live="off" className="block text-xs text-white/85" data-testid="spectrum-readout">
+              <span className="text-amber-200">{formatFrequency(readout?.inspectHz ?? inspectHz)}</span>:{' '}
+              {readout ? formatLevel(readout.inspectDb) : 'not measured yet'}
+              {readout && readout.inspectLeft !== null && readout.inspectRight !== null && (
+                <span className="text-white/60">
+                  {' '}
+                  (left {formatLevel(readout.inspectLeft)}, right {formatLevel(readout.inspectRight)})
+                </span>
+              )}
+              {split && <span className="text-white/60"> · Loudest part here: {ownerName ?? 'none'}</span>}
+              <span className="text-white/60"> · Loudest: {peakText}</span>
+              <span className="text-white/60"> · Total: {readout ? formatLevel(readout.total) : 'not measured yet'}</span>
+              {paused && <span className="text-white/60"> · Paused: showing the last measurement</span>}
+            </output>
+            <div className="overflow-x-auto border-t border-white/10 pt-1">
+              <table className="w-full min-w-[28rem] text-center text-[11px] tabular-nums" data-testid="spectrum-bands">
+                <caption className="pb-1 text-left text-white/60">
+                  Octave bands of {source.label}, dBFS (total power in each band)
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="row" className="text-left font-normal text-white/60">
+                      Band
+                    </th>
+                    {OCTAVE_BANDS_HZ.map((hz) => (
+                      <th key={hz} scope="col" className="font-normal text-white/60">
+                        {bandName(hz)}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th scope="row" className="text-left font-normal text-white/60">
+                      Level
                     </th>
                     {OCTAVE_BANDS_HZ.map((hz, i) => {
-                      const layer = layers.find((l) => l.id === readout?.bandOwners[i])
-                      const name = layer ? partName(layer) : null
-                      return (
-                        <td key={hz} className="max-w-[5rem] truncate" title={name ?? undefined}>
-                          {layer && <span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ background: layer.visible ? layer.color : HIDDEN_GREY }} aria-hidden="true" />}
-                          {name ?? '—'}
-                        </td>
-                      )
+                      const db = readout?.bands[i] ?? SPECTRUM_FLOOR_DB
+                      return <td key={hz}>{db <= SPECTRUM_FLOOR_DB + 0.5 ? '—' : db.toFixed(1)}</td>
                     })}
                   </tr>
-                )}
-              </tbody>
-            </table>
+                  {split && (
+                    <tr data-testid="spectrum-band-owners">
+                      <th scope="row" className="whitespace-nowrap text-left font-normal text-white/60">
+                        Loudest part
+                      </th>
+                      {OCTAVE_BANDS_HZ.map((hz, i) => {
+                        const layer = layers.find((l) => l.id === readout?.bandOwners[i])
+                        const name = layer ? partName(layer) : null
+                        return (
+                          <td key={hz} className="max-w-[5rem] truncate" title={name ?? undefined}>
+                            {layer && <span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ background: layer.visible ? layer.color : HIDDEN_GREY }} aria-hidden="true" />}
+                            {name ?? '—'}
+                          </td>
+                        )
+                      })}
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <p className="text-[11px] text-white/55">
+              {source.tap.left.fftSize}-point FFT, Blackman window, {(sampleRate / source.tap.left.fftSize).toFixed(1)} Hz per bin, up to{' '}
+              {formatFrequency(topHz)}. A full-scale sine wave reads 0 dBFS. Measured before mute, solo and volume, so the
+              view never changes what you hear.
+            </p>
           </div>
-          <p className="text-[11px] text-white/55">
-            {source.tap.left.fftSize}-point FFT, Blackman window, {(sampleRate / source.tap.left.fftSize).toFixed(1)} Hz per bin, up to{' '}
-            {formatFrequency(topHz)}. A full-scale sine wave reads 0 dBFS. Measured before mute, solo and volume, so the
-            view never changes what you hear.
-          </p>
-        </>
+        </details>
       )}
     </section>
   )

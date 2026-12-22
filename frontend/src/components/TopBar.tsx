@@ -6,7 +6,7 @@ import { useLiveStore } from '../state/liveStore'
 import { useSettingsStore } from '../state/settingsStore'
 import { useUiStore, type ViewMode } from '../state/uiStore'
 import { PRESET_ORDER, PRESETS } from '../scenes/presets'
-import { CollapseIcon, ExpandIcon, HelpIcon, MicIcon, SparkIcon, UploadIcon } from './icons'
+import { CollapseIcon, ControlsIcon, ExpandIcon, HelpIcon, MicIcon, SparkIcon, UploadIcon } from './icons'
 
 const VIEW_OPTIONS: { id: ViewMode; name: string; description: string }[] = [
   { id: 'universe', name: 'Universe', description: 'Each instrument as its own animated shape around a central star' },
@@ -48,6 +48,7 @@ export function TopBar() {
   const setHelpOpen = useUiStore((s) => s.setHelpOpen)
   const viewMode = useUiStore((s) => s.viewMode)
   const setViewMode = useUiStore((s) => s.setViewMode)
+  const toggleControls = useUiStore((s) => s.toggleControls)
   const fullscreen = useFullscreen()
   const live = useLiveStore((s) => s.status === 'live')
 
@@ -136,6 +137,17 @@ export function TopBar() {
           />
           {backendLabel}
         </span>
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={toggleControls}
+          aria-label="Hide controls"
+          aria-expanded={true}
+          title="Hide all controls so the view fills the window (C)"
+          data-testid="controls-hide"
+        >
+          <ControlsIcon />
+        </button>
         {fullscreen.supported && (
           <button
             type="button"

@@ -77,6 +77,8 @@ export function CameraRig() {
   const perspectiveToken = useUiStore((s) => s.stagePerspectiveToken)
   const anim = useRef({ active: false, home: false, homeKey: '', toPos: new THREE.Vector3(), toTarget: new THREE.Vector3() })
   const firstView = useRef(true)
+  /** The camera rests at the home pose: not moved by the user or a focus since. */
+  const atHome = useRef(false)
 
   const fov = () => (camera instanceof THREE.PerspectiveCamera ? camera.fov : 50)
 
@@ -89,6 +91,21 @@ export function CameraRig() {
     a.toPos.copy(home.position)
     a.toTarget.copy(home.target)
   }
+  const goHomeRef = useRef(goHome)
+  goHomeRef.current = goHome
+
+  // Hiding or showing the controls or a side panel changes the free area: a Soundstage camera at home moves to the new fit.
+  // The free area is measured a moment later, so follow its changes for a second after the layout change.
+  useEffect(() => {
+    let followUntil = 0
+    return useUiStore.subscribe((s, prev) => {
+      const a = anim.current
+      if (s.viewMode !== 'soundstage' || !(a.active ? a.home : atHome.current)) return
+      const layout = s.controlsHidden !== prev.controlsHidden || s.leftPanelOpen !== prev.leftPanelOpen || s.rightPanelOpen !== prev.rightPanelOpen
+      if (layout) followUntil = performance.now() + 1000
+      if (layout || (s.stageViewport !== prev.stageViewport && performance.now() < followUntil)) goHomeRef.current()
+    })
+  }, [])
 
   useEffect(() => {
     if (resetToken === 0 || useUiStore.getState().viewMode === 'spectrum') return
@@ -114,6 +131,7 @@ export function CameraRig() {
     const c = controls.current
     const p = id ? focusPositions().get(id) : undefined
     if (!p || !c) return
+    atHome.current = false
     const dir = camera.position.clone().sub(c.target).normalize()
     anim.current.active = true
     anim.current.home = false
@@ -126,6 +144,7 @@ export function CameraRig() {
     if (!c) return
     const stop = () => {
       anim.current.active = false
+      atHome.current = false
     }
     c.addEventListener('start', stop)
     return () => c.removeEventListener('start', stop)
@@ -189,7 +208,10 @@ export function CameraRig() {
     camera.position.lerp(a.toPos, k)
     c.target.lerp(a.toTarget, k)
     c.update()
-    if (camera.position.distanceTo(a.toPos) < 0.02 && c.target.distanceTo(a.toTarget) < 0.02) a.active = false
+    if (camera.position.distanceTo(a.toPos) < 0.02 && c.target.distanceTo(a.toTarget) < 0.02) {
+      a.active = false
+      atHome.current = a.home
+    }
   })
 
   return (

@@ -1,4 +1,5 @@
 import { DropZone } from './components/DropZone'
+import { ControlsRestore, useControlsFocus } from './components/ControlsRestore'
 import { HelpDialog } from './components/HelpDialog'
 import { InstrumentCard } from './components/InstrumentCard'
 import { LiveInputDialog } from './components/LiveInputDialog'
@@ -24,6 +25,8 @@ import { useUiStore } from './state/uiStore'
 export default function App() {
   const fullscreen = useFullscreen()
   useKeyboardShortcuts(fullscreen.toggle)
+  useControlsFocus()
+  const hidden = useUiStore((s) => s.controlsHidden)
   const hasTrack = usePlayerStore((s) => s.status !== 'empty')
   const live = usePlayerStore((s) => s.track?.source === 'live')
   const jobIdle = useUiStore((s) => s.job.phase === 'idle' || s.job.phase === 'cancelled')
@@ -67,10 +70,13 @@ export default function App() {
         </div>
       </main>
 
-      <div className="pointer-events-none absolute inset-0 z-10 flex flex-col gap-3 p-3">
-        <TopBar />
+      {/* Hidden controls stay mounted, so every panel choice, setting and selection is kept. */}
+      <div id="app-controls" className={`pointer-events-none absolute inset-0 z-10 flex flex-col gap-3 ${hidden ? '' : 'p-3'}`}>
+        <div className="contents" hidden={hidden}>
+          <TopBar />
+        </div>
         <div className="relative flex min-h-0 flex-1 items-start justify-between gap-3">
-          <div className={`flex h-full min-h-0 flex-col gap-2 ${spectrum ? 'max-md:absolute max-md:left-0 max-md:z-10' : ''}`}>
+          <div className={`flex h-full min-h-0 flex-col gap-2 ${spectrum ? 'max-md:absolute max-md:left-0 max-md:z-10' : ''}`} hidden={hidden}>
             <button
               type="button"
               className="icon-btn glass pointer-events-auto"
@@ -89,18 +95,18 @@ export default function App() {
           {soundstage && (
             <div ref={stageArea.areaRef} className="flex min-w-0 flex-1 flex-col items-center justify-end self-stretch">
               {hasTrack && (
-                <div ref={stageArea.legendRef} className="max-w-full">
+                <div ref={stageArea.legendRef} className="max-w-full" hidden={hidden}>
                   <SoundstageLegend />
                 </div>
               )}
             </div>
           )}
           {spectrum && (
-            <div className="flex min-h-0 min-w-0 flex-1 self-stretch max-md:pt-10">
+            <div className={`flex min-h-0 min-w-0 flex-1 self-stretch ${hidden ? '' : 'max-md:pt-10'}`}>
               <SpectrumView />
             </div>
           )}
-          <div className={`flex max-h-full min-h-0 flex-col items-end gap-2 ${spectrum ? 'max-xl:absolute max-xl:right-0 max-xl:z-10' : ''}`}>
+          <div className={`flex max-h-full min-h-0 flex-col items-end gap-2 ${spectrum ? 'max-xl:absolute max-xl:right-0 max-xl:z-10' : ''}`} hidden={hidden}>
             <button
               type="button"
               className="icon-btn glass pointer-events-auto"
@@ -121,9 +127,12 @@ export default function App() {
             </div>
           </div>
         </div>
-        {live ? <LiveTransport /> : <TransportBar />}
+        <div className="contents" hidden={hidden}>
+          {live ? <LiveTransport /> : <TransportBar />}
+        </div>
       </div>
 
+      {hidden && <ControlsRestore live={live} />}
       {!hasTrack && jobIdle && <WelcomePanel />}
       <ProcessingOverlay />
       <PerfStats />

@@ -53,6 +53,8 @@ interface Point {
 
 const DEPTH = 0.72
 const HEIGHT = 0.42
+/** Most a tall chart is stretched upwards to fill spare height. */
+const MAX_STRETCH = 2
 const TOP_DB = 0
 const BOTTOM_DB = -120
 /** Below this the full mix is too quiet to say which part leads. */
@@ -294,14 +296,17 @@ export class SpectrumScene {
     const w = Math.max(1, width - left - right)
     const h = Math.max(1, height - top - bottom)
     const s = Math.min(w / Math.max(1e-6, maxX - minX), h / Math.max(1e-6, maxY - minY)) * this.camera.zoom
+    // A tall chart (controls hidden, or a phone held upright) also grows upwards, up to twice its usual height,
+    // so it fills the space instead of leaving empty bands. Charts limited by height keep their shape.
+    const sy = Math.min((h / Math.max(1e-6, maxY - minY)) * this.camera.zoom, s * MAX_STRETCH)
     const cx = left + w / 2
     const cy = top + h / 2
     const mx = (minX + maxX) / 2
     const my = (minY + maxY) / 2
-    this.o = { x: cx + (o.x - mx) * s, y: cy - (o.y - my) * s }
-    this.F = { x: F.x * s, y: -F.y * s }
-    this.A = { x: A.x * s, y: -A.y * s }
-    this.T = { x: T.x * s, y: -T.y * s }
+    this.o = { x: cx + (o.x - mx) * s, y: cy - (o.y - my) * sy }
+    this.F = { x: F.x * s, y: -F.y * sy }
+    this.A = { x: A.x * s, y: -A.y * sy }
+    this.T = { x: T.x * s, y: -T.y * sy }
   }
 
   /** Screen position of frequency position f, age a (0 = now, 1 = oldest) and height t (0..1). */
