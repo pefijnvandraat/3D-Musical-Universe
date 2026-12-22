@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import mimetypes
+import threading
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
@@ -16,8 +17,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from api.live_routes import router as live_router
 from api.routes import router
 from config import Settings, load_settings, log_text
+from live.bridge import AudioBridge
 from processing.jobs import JobManager
 from separation.base import Separator
 
@@ -65,6 +68,10 @@ def create_app(settings: Settings | None = None, separator: Separator | None = N
 
     app = FastAPI(title="Music Universe 3D separation service", version="1.0.0", lifespan=lifespan)
     app.state.settings = settings
+    app.state.bridge = AudioBridge(settings)
+    # One Live AI session and one bridge stream at a time: both use the whole CPU or a device.
+    app.state.live_ai_lock = threading.Lock()
+    app.state.bridge_lock = threading.Lock()
 
     app.add_middleware(
         CORSMiddleware,
@@ -93,6 +100,7 @@ def create_app(settings: Settings | None = None, separator: Separator | None = N
         return response
 
     app.include_router(router)
+    app.include_router(live_router)
 
     index = settings.frontend_dist / "index.html"
     if index.is_file():

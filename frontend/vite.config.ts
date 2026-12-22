@@ -13,12 +13,12 @@ export default defineConfig({
   server: {
     port: 5173,
     headers: securityHeaders,
-    proxy: { '/api': { target: backendTarget, changeOrigin: true } },
+    proxy: { '/api': { target: backendTarget, changeOrigin: true, ws: true } },
   },
   preview: {
     port: 4173,
     headers: securityHeaders,
-    proxy: { '/api': { target: backendTarget, changeOrigin: true } },
+    proxy: { '/api': { target: backendTarget, changeOrigin: true, ws: true } },
   },
   worker: { format: 'es' },
   build: {

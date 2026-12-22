@@ -7,6 +7,7 @@ import { Notifications, PerfStats } from './components/Notifications'
 import { ProcessingOverlay } from './components/ProcessingOverlay'
 import { SettingsPanel } from './components/SettingsPanel'
 import { SoundstageLegend, SoundstagePanel } from './components/SoundstagePanel'
+import { SpectrumView } from './components/SpectrumView'
 import { StemPanel } from './components/StemPanel'
 import { TopBar } from './components/TopBar'
 import { TransportBar } from './components/TransportBar'
@@ -16,6 +17,7 @@ import { useFullscreen } from './hooks/useFullscreen'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
 import { useStageViewport } from './hooks/useStageViewport'
 import { UniverseCanvas } from './scenes/UniverseCanvas'
+import { useLiveStore } from './state/liveStore'
 import { usePlayerStore } from './state/playerStore'
 import { useUiStore } from './state/uiStore'
 
@@ -29,25 +31,39 @@ export default function App() {
   const rightOpen = useUiStore((s) => s.rightPanelOpen)
   const togglePanel = useUiStore((s) => s.togglePanel)
   const soundstage = useUiStore((s) => s.viewMode === 'soundstage')
+  const spectrum = useUiStore((s) => s.viewMode === 'spectrum')
+  const liveMode = useLiveStore((s) => s.active?.mode ?? null)
   const stageArea = useStageViewport(soundstage, hasTrack)
 
   return (
     <div className="relative h-full w-full overflow-hidden">
-      <main className="absolute inset-0 z-0" aria-label={soundstage ? '3D soundstage' : '3D music universe'}>
+      <main
+        className="absolute inset-0 z-0 bg-[#05030f]"
+        aria-label={soundstage ? '3D soundstage' : spectrum ? 'Frequency spectrum' : '3D music universe'}
+      >
         {soundstage ? (
           <p className="sr-only">
             An interactive 3D soundstage. Each instrument is placed from left to right by its measured stereo position and
             from bottom to top by its frequency range, from 20 hertz to 22 kilohertz. Front to back is an estimate of depth.
             The Soundstage panel has a table with the same information as text.
           </p>
+        ) : spectrum ? (
+          <p className="sr-only">
+            A frequency spectrum chart of the chosen signal. The Spectrum panel has a readout of the level at any frequency
+            you choose and a table with the level of each octave band.
+          </p>
         ) : (
           <p className="sr-only">
-            {live
-              ? 'An interactive 3D scene. The live input is shown as one combined shape around a central star, because instruments are not separated live.'
-              : 'An interactive 3D scene. Each instrument of the loaded song is shown as its own animated shape around a central star. Use the Instruments panel to select, solo, mute or hide instruments with the keyboard.'}
+            {live && liveMode === 'mix'
+              ? 'An interactive 3D scene. The live input is shown as one combined shape around a central star, because Live Mix does not separate instruments.'
+              : live
+                ? 'An interactive 3D scene. Each part of the live input is shown as its own animated shape around a central star. Use the Instruments panel to select or hide them with the keyboard.'
+                : 'An interactive 3D scene. Each instrument of the loaded song is shown as its own animated shape around a central star. Use the Instruments panel to select, solo, mute or hide instruments with the keyboard.'}
           </p>
         )}
-        <UniverseCanvas />
+        <div className="absolute inset-0" style={{ visibility: spectrum ? 'hidden' : 'visible' }}>
+          <UniverseCanvas />
+        </div>
       </main>
 
       <div className="pointer-events-none absolute inset-0 z-10 flex flex-col gap-3 p-3">
@@ -76,6 +92,11 @@ export default function App() {
                   <SoundstageLegend />
                 </div>
               )}
+            </div>
+          )}
+          {spectrum && (
+            <div className="flex min-h-0 min-w-0 flex-1 self-stretch">
+              <SpectrumView />
             </div>
           )}
           <div className="flex max-h-full min-h-0 flex-col items-end gap-2">

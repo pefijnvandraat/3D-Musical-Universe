@@ -47,6 +47,21 @@ class ModelInfo(BaseModel):
     description: str
 
 
+class LiveAIInfo(BaseModel):
+    available: bool
+    model: str
+    model_label: str
+    reason: str | None
+
+
+class BridgeInfo(BaseModel):
+    available: bool
+    reason: str | None
+    simulated: bool
+    asio: bool
+    host_apis: list[str]
+
+
 class HealthInfo(BaseModel):
     status: Literal["ok"]
     device: str
@@ -57,3 +72,5 @@ class HealthInfo(BaseModel):
     default_model: str
     max_upload_mb: int
     supported_extensions: list[str]
+    live_ai: LiveAIInfo
+    bridge: BridgeInfo

@@ -27,6 +27,18 @@ class ModelSpec:
     description: str
 
 
+@dataclass(frozen=True)
+class LiveWindow:
+    """A loaded model that separates one short stereo window at a time (Live AI)."""
+
+    separate: Callable[[np.ndarray], dict[str, np.ndarray]]
+    sources: tuple[str, ...]
+    sample_rate: int
+    #: Longest window the model handles in one pass, in seconds.
+    window_seconds: float
+    label: str
+
+
 class Separator(Protocol):
     def available(self) -> bool:
         """True when the engine and its dependencies are installed."""
@@ -52,4 +64,8 @@ class Separator(Protocol):
         is_cancelled: CancelCheck,
     ) -> dict[str, np.ndarray]:
         """Splits (channels, samples) audio into named stems of the same shape."""
+        ...
+
+    def live_window(self, model_id: str) -> LiveWindow:
+        """Loads `model_id` for Live AI. Raises SeparationUnavailable when it cannot run."""
         ...

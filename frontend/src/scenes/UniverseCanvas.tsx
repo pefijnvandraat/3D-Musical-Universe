@@ -1,9 +1,8 @@
 import { Canvas, useFrame } from '@react-three/fiber'
 import { Suspense } from 'react'
-import { analysisEngine, audioEngine } from '../app/controller'
-import { useSettingsStore } from '../state/settingsStore'
 import { useStemsStore } from '../state/stemsStore'
 import { useUiStore } from '../state/uiStore'
+import { driveAnalysis } from './analysisDriver'
 import { CameraRig, DEFAULT_CAMERA_POSITION } from './CameraRig'
 import { CentralCore } from './CentralCore'
 import { Effects } from './Effects'
@@ -14,14 +13,7 @@ import { SoundstageScene } from './soundstage/SoundstageScene'
 
 /** Runs every stem's analysis once per frame, before any visual reads it. */
 function AnalysisDriver() {
-  useFrame((_, dt) => {
-    const settings = useSettingsStore.getState()
-    analysisEngine.stageActive = useUiStore.getState().viewMode === 'soundstage'
-    const engineState = audioEngine.getState()
-    analysisEngine.stagePlaying = engineState === 'playing' || engineState === 'live'
-    analysisEngine.stageResponse = settings.stageResponse
-    analysisEngine.update(dt, settings.sensitivity)
-  }, -2)
+  useFrame((_, dt) => driveAnalysis(dt), -2)
   return null
 }
 
@@ -40,9 +32,13 @@ export function UniverseCanvas() {
   // The pixel ratio follows the adaptive quality level; it is the main lever for slow GPUs.
   const quality = useUiStore((s) => s.quality)
   const viewMode = useUiStore((s) => s.viewMode)
+  // The Spectrum view is a 2D chart: the 3D scene stays loaded but stops drawing,
+  // so switching back is instant and no GPU resources are rebuilt.
+  const scene = useUiStore((s) => s.sceneView)
   return (
     <Canvas
       flat
+      frameloop={viewMode === 'spectrum' ? 'never' : 'always'}
       dpr={dprFor(quality)}
       camera={{ position: DEFAULT_CAMERA_POSITION, fov: 50, near: 0.1, far: 1200 }}
       gl={{ antialias: false, powerPreference: 'high-performance', alpha: false, stencil: false }}
@@ -53,7 +49,7 @@ export function UniverseCanvas() {
       <color attach="background" args={['#05030f']} />
       <AnalysisDriver />
       <Suspense fallback={null}>
-        {viewMode === 'universe' ? (
+        {scene === 'universe' ? (
           <>
             <Environment />
             <CentralCore />

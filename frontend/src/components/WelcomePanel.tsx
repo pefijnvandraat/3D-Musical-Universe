@@ -60,8 +60,9 @@ export function WelcomePanel() {
         </div>
         <p className="mt-2 text-xs text-white/50">
           MP3, WAV, FLAC, OGG, OPUS, M4A, AAC or AIFF, up to {MAX_FILE_MB} MB. You can also drop a file anywhere. The demo
-          uses generated test tones, not AI separation. Live input shows a microphone, audio interface or mixing desk as
-          one whole mix; it is analysed only, never recorded.
+          uses generated test tones, not AI separation. Live input shows a microphone, audio interface, mixing desk or DAW
+          as one mix, as parts separated by the AI on this computer, or as the channels you name. It is analysed only,
+          never recorded.
         </p>
 
         <div className="mt-5 rounded-2xl bg-white/5 p-3 text-left text-sm">

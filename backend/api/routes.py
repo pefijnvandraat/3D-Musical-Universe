@@ -11,7 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
 from config import SUPPORTED_EXTENSIONS, Settings
-from models.schemas import HealthInfo, ModelInfo, TrackInfo
+from models.schemas import BridgeInfo, HealthInfo, LiveAIInfo, ModelInfo, TrackInfo
 from processing import audio_io
 from processing.jobs import JobManager
 from separation.base import Separator
@@ -42,6 +42,10 @@ def _extension(name: str) -> str:
 def health(request: Request) -> HealthInfo:
     settings = _settings(request)
     separator = _separator(request)
+    models = separator.models()
+    live_spec = next((m for m in models if m.id == settings.live_model), None)
+    ai_available = separator.available() and live_spec is not None
+    bridge = request.app.state.bridge.status()
     return HealthInfo(
         status="ok",
         device=separator.device(),
@@ -50,11 +54,28 @@ def health(request: Request) -> HealthInfo:
         ffmpeg_available=audio_io.ffmpeg_available(),
         models=[
             ModelInfo(id=m.id, label=m.label, stems=list(m.stems), description=m.description)
-            for m in separator.models()
+            for m in models
         ],
         default_model=settings.default_model,
         max_upload_mb=settings.max_upload_mb,
         supported_extensions=list(SUPPORTED_EXTENSIONS),
+        live_ai=LiveAIInfo(
+            available=ai_available,
+            model=settings.live_model,
+            model_label=live_spec.label if live_spec else settings.live_model,
+            reason=None
+            if ai_available
+            else "The AI model is not installed on the server."
+            if not separator.available()
+            else f'The Live AI model "{settings.live_model}" is not known to the server.',
+        ),
+        bridge=BridgeInfo(
+            available=bridge.available,
+            reason=bridge.reason,
+            simulated=bridge.simulated,
+            asio=bridge.asio,
+            host_apis=bridge.host_apis,
+        ),
     )
 
 

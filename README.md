@@ -27,7 +27,8 @@ Music Universe 3D turns a song into a living 3D galaxy. You upload a music file.
 - **Change the look while the music plays.** Three presets (Cosmic Symphony, Neon Energy and Harmonic Crystal) and sliders for particle density, animation strength, glow, camera speed, sensitivity, colour theme and scene detail.
 - **Try it without the AI.** The *Demo signals* button plays a generated 32-second test piece with six separate parts. It is meant for checking how each shape responds. It does not replace AI separation of real music.
 - **See where each part sits in the mix.** The *Soundstage* view places every part by its stereo position, its frequency range and an estimated depth. See [Soundstage view](#soundstage-view).
-- **Show a live input.** *Live input* shows a microphone, USB audio interface or the stereo output of a mixing desk as it sounds, in the Universe and the Soundstage. It is analysed only: never recorded, uploaded or played back. See [Live input](#live-input).
+- **Read the frequency spectrum.** The *Spectrum* view shows a calibrated FFT spectrum from 20 Hz to 22 kHz in dBFS, for the whole signal or any single part or input channel, with a text readout and an octave-band table. It works for files, separated songs, the demo and every live mode. See [Spectrum view](#spectrum-view).
+- **Show a live input in three ways.** *Live Mix* shows a microphone, audio interface, mixing desk or DAW output as one mix. *Live AI* splits a stereo music input into vocals, drums, bass and other with the AI on this computer. *Live Studio* shows each channel of an audio interface as the instrument you name, also for interfaces with more than two channels through the local audio bridge. Live input is analysed only: never recorded, sent to another computer or played back. See [Live input](#live-input).
 
 | Separation in progress | Instrument selected | Harmonic Crystal preset |
 |---|---|---|
@@ -81,45 +82,108 @@ The demo song is now rendered in stereo with known placement, so the Soundstage 
 | Strings | centre, large reverb | centre, wide, back, low confidence |
 | Drums, bass | centre, identical left and right | exact centre, no width; *No estimate* or a low-confidence depth from fade speed only |
 
+## Spectrum view
+
+Switch the top bar to *Spectrum*, or press `V` until it is selected, to see how loud each frequency is right now. Changing the view never pauses, restarts or changes the sound, and the analysis for the other views keeps running.
+
+![The Spectrum view of a real song, with the readout and the octave-band table](docs/images/spectrum-song.png)
+
+| One separated part, left and right | Live AI parts | Narrow window (720 px) |
+|---|---|---|
+| ![The spectrum of one separated part with separate left and right lines](docs/images/spectrum-stereo.png) | ![The spectrum of a part separated live by the AI](docs/images/spectrum-live-ai.png) | ![The Spectrum view in a 720-pixel-wide window](docs/images/spectrum-narrow.png) |
+
+- **Left to right** is frequency on a logarithmic scale, from 20 Hz to 22 kHz, or to half the sample rate when that is lower.
+- **Bottom to top** is level in dBFS, from -120 to 0. A full-scale sine wave reads 0 dBFS, so a tone at half the full amplitude reads -6 dBFS.
+- **Signal** chooses what is measured: all parts together, or one part. For a song that is each separated part; for the demo each test part; for Live AI the input as it arrives, the whole input lined up with the parts, and each separated part; for Live Studio each instrument you assigned.
+- **Channels**: *Combined* shows the average power of left and right, so sounds in opposite phase on the two sides keep their energy instead of cancelling out. *Left and right* draws both sides as separate lines.
+- **Peak hold** keeps the highest level of each frequency for 1.5 seconds.
+- **Inspect frequency**: a slider, or the pointer over the chart, reads the level at one frequency. The readout also names the loudest frequency and the total level. It updates four times a second and is not announced on every change.
+- An **octave-band table** gives the same information as text: the summed power from 31.5 Hz to 16 kHz.
+
+How it is measured: the Web Audio analysers that already feed the Soundstage give an 8192-point FFT with a Blackman window, which is about 5.4 Hz per bin at 44.1 kHz. The view adds the calibration (so a sine reads its true level), averages power, never decibels, and smooths over 0.12 seconds. The reading of the loudest frequency sums the whole main lobe of the window, so a tone between two bins still reads its full level. The measurement is taken before mute, solo and the volume slider, so it shows the signal itself and never changes what you hear.
+
+Checked in the browser tests with exactly known test files: a 1 kHz tone at -6 dBFS reads 1 kHz at -6.0 dBFS (within 0.5 dB), also with the volume at zero; a 500 Hz tone at -6 dBFS left and -18 dBFS right reads those levels per side and -8.75 dBFS combined; a 2 kHz tone with the right side inverted reads -6 dBFS instead of silence; digital silence reads *no signal*.
+
 ## Live input
 
-*Live input* shows a microphone, a USB audio interface or the stereo output of a mixing desk while it plays. Choose **Live input** in the top bar or **Use live input** on the welcome screen.
+*Live input* shows sound while it plays: from a microphone, a USB audio interface, the stereo output of a mixing desk, or the outputs of a DAW routed to an interface. Choose **Live input** in the top bar or **Use live input** on the welcome screen, then choose how to show it.
 
-![Live input from a stereo desk feed in the Soundstage view](docs/images/live-soundstage.png)
+![The Live input window with the three modes](docs/images/live-modes-dialog.png)
 
-| Before you start | Live input in the Universe view | Narrow window (720 px) |
+| Mode | What it shows | Needs |
 |---|---|---|
-| ![The live input window explains what happens before the browser asks for access](docs/images/live-dialog.png) | ![The same live input in the Universe view, with the live bar at the bottom](docs/images/live-universe.png) | ![Live input in a 720-pixel-wide window](docs/images/live-narrow.png) |
+| **Live Mix** | The whole input as one mix | A browser with audio input |
+| **Live AI** | Vocals, drums, bass and other, separated live by the AI on this computer, a few seconds after the sound | A stereo music input and the local service with Demucs |
+| **Live Studio** | Each input channel as the instrument you name, for example from the direct outputs of a desk or a DAW | Up to 2 channels in the browser, or every channel through the local audio bridge |
 
-The screenshots use a simulated stereo desk feed: a real song sent into the browser as a live audio stream, because the development machine has no audio input.
+| Live AI in the Universe | Live Studio through the audio bridge (simulated 8-channel interface) |
+|---|---|
+| ![Live AI: a stereo input separated into four parts while it plays](docs/images/live-ai.png) | ![Live Studio: eight channels mapped to seven instruments, with channel meters](docs/images/live-studio-bridge.png) |
+
+The screenshots use simulated inputs: a real song sent into the browser as a live audio stream, and the simulated interface of the audio bridge. The development machine has no audio interface.
 
 **How it works**
 
-1. The Live input window explains what will happen. The browser is not asked for anything yet.
-2. Choose an input, or keep the default. Device names appear only after access is allowed, because browsers hide them until then.
-3. Press **Start live input**. Only now does the browser ask for permission.
-4. The bottom bar shows **LIVE**, the input name, mono or stereo, the time since the start and left/right level meters. *No sound detected* appears when the input stays silent.
-5. **Input settings** switches to another input. **Stop live input** releases the input at once. Loading a song or the demo also stops it.
+1. The Live input window explains what will happen. Nothing is requested yet.
+2. Choose the mode, then the input. Device names appear only after access is allowed, because browsers hide them until then.
+3. For Live Studio, say which channel carries which instrument: a name, how it is shown (vocals, drums, bass, guitar, piano, strings or other), and one channel or a stereo pair. Channel names that the interface reports are used as a starting point.
+4. Press **Start**. Only now does the browser ask for permission, or the audio bridge open the interface.
+5. The bottom bar shows **LIVE**, the mode, the input, the time since the start and level meters. Live Studio adds one meter per channel. Live AI shows how far the parts are behind the sound and how much input was skipped, if any.
+6. **Input settings** switches mode or input. In Live Studio, **Apply mapping** changes the channel mapping without restarting the input. **Stop live input** releases the input at once. Loading a song or the demo also stops it.
 
 **Privacy**
 
-- The sound is analysed inside the browser. It is not recorded, saved or uploaded, not even to the AI separation service.
-- It is not played through the speakers, so there is no echo or feedback, and the volume slider does not apply.
-- The page only lists inputs after you open the Live input window, and asks for access only when you press Start.
-- The app sends a `Permissions-Policy` header that allows the microphone for this page only and switches off camera, location and screen capture.
+- Nothing is recorded or saved, and nothing is sent to another computer.
+- Live Mix and browser Live Studio analyse the sound inside the browser.
+- Live AI sends the stereo input to the AI service on this computer (`127.0.0.1`), which keeps only the last few seconds in memory while it separates them and sends the parts back. The service only accepts these connections from this computer.
+- The audio bridge reads the interface inside the service on this computer and sends the channels to this page only. It opens the interface only when you press Start and closes it when you press Stop or close the page.
+- Live input is not played through the speakers, so there is no echo or feedback, and the volume slider does not apply.
+- The page lists inputs only after you open the Live input window, and asks for access only when you press Start. The app sends a `Permissions-Policy` header that allows the microphone for this page only and switches off camera, location and screen capture.
+
+### Live AI
+
+Live AI runs the four-part Demucs model (`htdemucs`) on short overlapping windows of the input. The service measures how long one window takes on your computer when Live AI starts and chooses how often to separate, so that it keeps up. The parts are then played out exactly that far behind the input: all parts and the delayed whole input are placed on the same audio sample, so they stay in sync with each other.
+
+- **Delay.** Measured on the development machine (8 CPU threads, no GPU):
+  - The service alone: one 7.8-second window took 2.5 seconds, so it separated every 3.5 seconds and the parts would play **about 8 seconds** after the sound.
+  - In the app, with the browser drawing the 3D scene on the same processor (there is no graphics card, so Chromium used about 10 processor cores for drawing), one window took 6.7 to 9.8 seconds. That is too slow, so Live AI said so ("This computer needs 9.3 s to separate 7.8 s of audio, which is too slow for Live AI") and the input continued as Live Mix. Four instead of eight PyTorch threads did not help (9.8 seconds).
+  - In the app, with the browser limited to 4 of the 16 logical processors (standing in for a computer whose graphics card does the drawing): one window took 4.1 seconds, the service separated every 5.5 seconds, and the parts played **13.8 seconds** behind the sound. Over 110 seconds with a real song, no input was skipped, no result was dropped and one result arrived late.
+  - A GPU will be much faster, but this was **not measured**.
+- **When the computer is too slow** the service skips the oldest input instead of falling further behind, and the bar shows how many seconds were skipped. If results arrive late, the late part is cut and the delay grows a little. Input waiting to be sent is limited to about 3 seconds, and finished results waiting to be sent to 3; nothing grows without limit.
+- **If Live AI stops** (the service stops, the model fails, or the connection drops), the same input continues as Live Mix without asking for permission again.
+- **One Live AI session at a time.** Live AI does not start while a song is being separated, because both need the same processor.
+- **Licences.** The Demucs code is MIT licensed. The pretrained model weights are downloaded by Demucs from its authors the first time they are used and are not part of this repository. Their licence is not stated clearly; check the [Demucs repository](https://github.com/adefossez/demucs) before any commercial use. Open-Unmix was evaluated as an alternative but needs `torchaudio`, which does not match the installed PyTorch version.
+
+### Live Studio and the local audio bridge
+
+Browsers give a web page at most two input channels: Chromium on Windows reduces larger interfaces to stereo. Live Studio therefore has two sources:
+
+- **Browser input**: up to 2 channels, for example a stereo interface with a different instrument on each input.
+- **Local audio bridge**: the local service opens the interface itself through PortAudio ([python-sounddevice](https://python-sounddevice.readthedocs.io/), MIT licence) and streams every channel, up to 32, to the page. The service resamples to the page's sample rate. Its queue holds at most 0.5 seconds; when the page cannot keep up, the oldest audio is dropped and counted. When the interface stops delivering sound for 3 seconds, the app reports that it may have been unplugged.
+
+Windows setup for the audio bridge:
+
+1. `backend\start.ps1` installs `sounddevice` with the other requirements. By hand: `backend\.venv\Scripts\python -m pip install sounddevice`.
+2. Connect the interface, start the service, open Live input, choose **Live Studio** and **Local audio bridge**, and press **Refresh**. The list shows every input with its channel count and Windows audio system (MME, DirectSound, WASAPI or WDM-KS).
+3. Prefer the WASAPI entry of the interface. Close other programs that use the interface exclusively.
+4. ASIO drivers: set `MU3D_BRIDGE_ASIO=1` before starting the service. This uses the ASIO-enabled PortAudio library that ships with python-sounddevice. ASIO is a trademark of Steinberg; the ASIO SDK has its own licence terms.
+5. To try Live Studio without an interface, set `MU3D_BRIDGE_SIMULATED=1`. This adds a simulated 8-channel interface with fixed test tones, always labelled *(simulated)*.
+
+DAW routing: send the tracks to separate outputs of your interface and connect them back to its inputs, or use the loopback or virtual inputs that some interfaces and drivers offer. The bridge sees whatever the interface offers as inputs.
 
 **What you see**
 
-- The input is one whole mix: one *Live input* part in the Universe and in the Soundstage. Instruments are not separated live, so there is no Solo or Mute.
-- The Soundstage shows the measured left/right position, width and frequency range of the input, plus the depth estimate. With live input the depth clues come from the room and the microphone placement, so they say nothing about reverb or dry/wet settings on the desk.
-- Left and right need a stereo input. Built-in laptop microphones and most USB microphones are mono, so everything sits in the centre and the Soundstage says *Mono input*.
+- Live Mix shows one *Live input* part. Live AI shows the parts the model separated. Live Studio shows one part per instrument you assigned. The app never guesses instruments from the sound.
+- There is no Solo or Mute for live input, because nothing is played back. The eye still shows or hides a visual.
+- The Soundstage shows the measured left/right position, width and frequency range, plus the depth estimate. With live input the depth clues come from the room and the microphone placement, so they say nothing about reverb or dry/wet settings on the desk. A Live Studio part on one channel is mono and sits in the centre.
+- Left and right need a stereo input. Built-in laptop microphones and most USB microphones are mono.
 
 **Compatibility**
 
-- Tested in Chromium (the engine of Chrome and Edge) with simulated inputs. Firefox and Safari support live input too, but were **not tested**. No physical microphone, audio interface or mixing desk was tested.
+- Tested in Chromium (the engine of Chrome and Edge) with simulated inputs. Firefox and Safari support live input too, but were **not tested**. Live AI needs `AudioWorklet`, which all current browsers support.
 - The page must be opened from `localhost`, `127.0.0.1` or over `https`. Browsers block audio inputs on other plain `http` addresses.
 - The app asks the browser to turn off echo cancellation, noise suppression and automatic gain. If a browser keeps one of them on, the app says so, because they change levels and stereo.
-- Inputs with more than two channels use channels 1 and 2 as left and right.
+- **Hardware not tested.** No physical microphone, audio interface, mixing desk or ASIO driver was available. The audio bridge was tested with the simulated interface, with mocked devices in the browser tests, and by listing the stereo Windows input of the development machine. Multichannel interfaces, ASIO and real driver latency are **not verified**.
 
 ## Quick start on Windows
 
@@ -253,6 +317,12 @@ All settings are optional environment variables.
 | `MU3D_CORS_ORIGINS` | local dev addresses | Comma-separated list of allowed web origins |
 | `MU3D_FRONTEND_DIST` | `frontend\dist` | Built web app served at `/` when present |
 | `MU3D_FFMPEG`, `MU3D_FFPROBE` | from `PATH` | Paths to FFmpeg tools |
+| `MU3D_LIVE_MODEL` | `htdemucs` | Model used by Live AI |
+| `MU3D_LIVE_HOP_SECONDS` | `0` (automatic) | How often Live AI separates. `0` measures the computer when Live AI starts and chooses a rate it can keep up with |
+| `MU3D_LIVE_MARGIN_SECONDS` | `0.5` | Extra delay for Live AI on top of the measured processing time |
+| `MU3D_BRIDGE` | `1` | `0` switches the local audio bridge off |
+| `MU3D_BRIDGE_ASIO` | `0` | `1` lets the audio bridge use ASIO drivers |
+| `MU3D_BRIDGE_SIMULATED` | `0` | `1` adds a simulated 8-channel interface for trying Live Studio |
 
 ### Service API
 
@@ -265,6 +335,11 @@ All settings are optional environment variables.
 | `POST /api/tracks/{id}/cancel` | Cancel a queued or running separation |
 | `DELETE /api/tracks/{id}` | Remove a song and its parts from the cache |
 | `GET /api/tracks/{id}/stems/{name}.flac` | Download one separated part |
+| `GET /api/bridge/devices` | Inputs the local audio bridge can open, with channel counts and names. Opens nothing |
+| `WebSocket /api/live/separate` | Live AI: the page sends the stereo input, the service sends back the separated parts |
+| `WebSocket /api/bridge/stream` | Local audio bridge: streams every channel of one input to the page |
+
+The two WebSocket endpoints accept connections only from this computer and from the app's own address. Their binary formats are described in `backend\live\protocol.py`.
 
 Errors use clear messages and these status codes: `400` empty file or unknown model, `413` file too large or song too long, `415` unsupported file type, `422` file cannot be read as audio, `503` the AI engine is not installed.
 
@@ -304,6 +379,10 @@ What the tests check:
 | Soundstage: stereo position, width, frequency bands and depth clues on generated stereo test signals; analysers read slightly apart; camera framing; parts taking turns without losing time | `frontend\src\tests\soundstage.test.ts`, `frontend\src\tests\dsp.test.ts` |
 | Soundstage in the browser: switching views never touches playback, demo parts land where they were placed, mono and identical-channel files are reported honestly, perspectives and settings, narrow windows, no GPU leaks | `frontend\e2e\soundstage.spec.ts` |
 | Live input: nothing is requested before Start, raw stereo is requested, the input never reaches the speakers, mono and unknown channel counts, blocked permission, unsupported browsers, unplugged devices, switching inputs, repeated start and stop, cancel while waiting, loading the demo stops live input, measured delay. Uses fake devices and streams, never a real microphone. | `frontend\src\tests\liveCapture.test.ts`, `frontend\src\tests\audioEngine.test.ts`, `frontend\e2e\live.spec.ts` |
+| Live AI service: message formats, choice of separation rate, contiguous output, bounded queues and skipping when too slow, one session at a time, no start during a song separation, local-only connections, and a run with the real Demucs model | `backend\tests\test_live.py` |
+| Live AI in the browser: parts play a fixed delay behind the input and in the same frame as each other, the AI failing falls back to Live Mix without a new permission request, a missing model never asks for the microphone, stopping closes the connection and releases the input | `frontend\src\tests\liveModes.test.ts`, `frontend\src\tests\audioEngine.test.ts`, `frontend\e2e\livemodes.spec.ts` |
+| Live Studio: channel mapping rules, browser channels to named instruments, remapping while running, an 8-channel bridge interface with channel names and a stereo pair, a silent channel, a device that disappears, switching between modes, files and the demo | `frontend\src\tests\liveModes.test.ts`, `frontend\e2e\livemodes.spec.ts`, `backend\tests\test_live.py` |
+| Spectrum: calibration (a sine reads its level in dBFS), tones between bins, opposite-phase stereo, octave bands, the frequency scale; in the browser known tones and levels, silence, left and right, every source of the demo, view changes without touching playback, narrow windows | `frontend\src\tests\spectrum.test.ts`, `frontend\e2e\spectrum.spec.ts`, `frontend\e2e\livemodes.spec.ts` |
 | Permissions-Policy header on pages and API responses | `backend\tests\test_api.py` |
 | Memory and GPU resources are released when changing songs | `frontend\src\tests\audioEngine.test.ts`, `frontend\e2e\app.spec.ts` |
 | Real song from upload to playback | `frontend\e2e\separation.spec.ts` |
@@ -344,8 +423,8 @@ start.ps1                 one-command start (build + serve)
 frontend/src/
   app/                    controller (loading, playback commands), diagnostics hook
   api/                    separation service client
-  audio/                  audio engine, file checks, demo song, analysis (FFT, onsets, YIN pitch worker)
-    live/                 live input: opening, switching and releasing a microphone or audio interface
+  audio/                  audio engine, file checks, demo song, analysis (FFT, spectrum, onsets, YIN pitch worker)
+    live/                 live input: browser capture, Live Mix/AI/Studio graphs, service clients, playout scheduler
   instruments/            one component per instrument shape + registry
   scenes/                 canvas, camera, orbit layout, environment, effects, quality governor, presets
     soundstage/           Soundstage view: stage layout, camera framing, per-part band clouds
@@ -355,7 +434,8 @@ frontend/src/
   hooks/ utils/ tests/
 frontend/e2e/             Playwright browser tests
 backend/
-  api/                    HTTP routes
+  api/                    HTTP and WebSocket routes
+  live/                   Live AI streaming separation, local audio bridge, binary message formats
   separation/             separator interface and Demucs implementation
   processing/             decoding, jobs and cache, stem post-processing
   models/                 API data models
@@ -437,6 +517,11 @@ How the app stays fast:
 | Live input: everything sits in the centre | The input is mono. Use a stereo audio interface, or the stereo output of a mixing desk, and choose it under *Input settings*. |
 | Live input: *No sound detected* | Check the cable, the input gain on the interface or desk, and that the right input is selected. Another program may also hold the device. |
 | Live input: "could not be opened" | Another program may be using the input exclusively. Close it, or turn off exclusive mode for the device in the Windows sound settings. |
+| Live AI is "not available" | Start the service with `.\start.ps1`. The first start downloads the four-part model (about 80 MB). Live AI also waits while a song is being separated. |
+| Live AI: "seconds skipped" | The computer separates more slowly than the music plays. Close other heavy programs, use a GPU (`.\start.ps1 -Gpu`), or set a larger `MU3D_LIVE_HOP_SECONDS`, which adds delay but skips less. |
+| Live AI: "too slow for Live AI" | When Live AI starts, the service measures one separation. On a computer without a graphics card the browser draws the 3D scene on the processor too, which can make that measurement too slow. Use a computer with a graphics card, run the service with a GPU (`.\start.ps1 -Gpu`), close other heavy programs, or use Live Mix. |
+| Live Studio shows only 2 channels | Browsers give at most two channels. Choose **Local audio bridge** as the source to use every channel of the interface. |
+| The audio bridge lists no inputs or is "not available" | Make sure `sounddevice` is installed (`backend\.venv\Scripts\python -m pip install sounddevice`), the interface is connected and its driver installed, then press **Refresh**. Check that `MU3D_BRIDGE` is not `0`. For an ASIO-only driver, set `MU3D_BRIDGE_ASIO=1` and restart the service. |
 | Port 8000 is in use | `.\start.ps1 -Port 8001`. In development, also set `$env:MU3D_BACKEND_URL="http://127.0.0.1:8001"` before `npm run dev`. |
 | Disk space | Each separated song uses about 5 to 15 MB per part in `backend\cache`. Delete the folder or a song's subfolder to free space. |
 
@@ -444,15 +529,16 @@ How the app stays fast:
 
 - **No strings part from the AI.** No Demucs model separates strings. The strings shape is built and tested, but with real music strings stay inside *Other instruments*. It only appears in the demo.
 - **Guitar and piano are not always found.** The six-part model is less reliable for these two. They are kept only when they are loud and present long enough; the app never guesses an instrument from its frequency range.
-- **Separation is not real time.** Songs are processed once before playback. On the test machine's CPU this took 0.75 times the song length (four parts) to 1.5 times (six parts).
+- **Separation of songs is not real time.** Songs are processed once before playback. On the test machine's CPU this took 0.75 times the song length (four parts) to 1.5 times (six parts). Live AI separates while the input plays, but only into four parts and 8 to 14 seconds behind the sound on that CPU. When the browser also draws the 3D scene on the processor (no graphics card), the CPU can be too slow for Live AI; it then says so and the input continues as Live Mix.
 - **Pitch is an estimate.** Pitch is measured with the YIN method and is shown only when the estimate is confident. It is not a note transcription.
 - **Memory use grows with song length.** The browser keeps each part as uncompressed audio: about 84 MB per part for a 4-minute song, so about 420 MB for five parts.
 - **Not verified here:** 60 frames per second on a real graphics card, the NVIDIA and Apple GPU paths, and browsers other than Chromium (Chrome/Edge). The development machine had no GPU.
 - **Hit detection at very low frame rates.** Analysis runs once per drawn frame. Below about 20 frames per second some very short drum hits can be missed by the visuals. The sound is not affected.
 - **Streaming services are not supported.** Spotify and similar services do not allow access to their audio. Use files you own.
 - **Soundstage depth is an estimate.** It is based on clues in the finished stereo sound and cannot recover the original reverb or dry/wet settings. Parts with identical left and right channels, mono files and mixtures (*Other instruments*, the whole song) get a low confidence or no estimate. AI separation can also leave a little reverb or bleed from other instruments in a part, which can make it look wider or further back.
-- **Live input is one whole mix.** Instruments are not separated live, so there are no separate shapes, Solo or Mute for a live input. Sound from other programs, the system or the network is not captured, and only the first two channels of a multichannel interface are used.
-- **Live input was tested with simulated inputs only.** The tests feed generated tones and a real song into the browser as live streams. No physical microphone, audio interface or mixing desk was tested, and only Chromium was tested. Hardware latency was not measured.
+- **Live input never plays back.** There are no Solo or Mute buttons for live input. Sound from other programs, the system or the network is not captured. In the browser only the first two channels of an interface are available; more channels need the local audio bridge.
+- **Live AI quality and delay.** Separating short windows is less clean than separating a whole song, and the parts follow the sound with a delay that depends on the computer. The quality of live separation was not measured against reference stems.
+- **Live input was tested with simulated inputs only.** The tests feed generated tones and a real song into the browser as live streams, and use a simulated interface for the audio bridge. No physical microphone, audio interface, mixing desk or ASIO driver was tested, and only Chromium was tested. Hardware latency was not measured.
 
 ## Test music
 

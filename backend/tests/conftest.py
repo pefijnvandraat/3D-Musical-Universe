@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 from config import Settings
 from main import create_app
-from separation.base import ModelSpec, SeparationCancelled
+from separation.base import LiveWindow, ModelSpec, SeparationCancelled
 
 SR = 44100
 
@@ -35,6 +35,8 @@ class FakeSeparator:
         self.step_seconds = step_seconds
         self.calls = 0
         self.started = threading.Event()
+        self.live_calls = 0
+        self.live_seconds = 0.0
 
     def available(self) -> bool:
         return True
@@ -64,6 +66,18 @@ class FakeSeparator:
         if model_id != "htdemucs_6s":
             shares["other"] = 1 - sum(v for k, v in shares.items() if k != "other")
         return {n: (audio * s).astype(np.float32) for n, s in shares.items()}
+
+    #: Live AI test window: short, so streaming tests run quickly.
+    LIVE_WINDOW_SECONDS = 2.0
+    LIVE_SHARES = {"drums": 0.25, "bass": 0.2, "other": 0.15, "vocals": 0.4}
+
+    def live_window(self, model_id: str) -> LiveWindow:
+        def separate(audio: np.ndarray) -> dict[str, np.ndarray]:
+            self.live_calls += 1
+            time.sleep(self.live_seconds)
+            return {n: (audio * s).astype(np.float32) for n, s in self.LIVE_SHARES.items()}
+
+        return LiveWindow(separate, tuple(self.LIVE_SHARES), SR, self.LIVE_WINDOW_SECONDS, "Four stems (test)")
 
 
 def make_song(seconds: float = 3.0, sample_rate: int = SR) -> np.ndarray:

@@ -36,7 +36,10 @@ export interface Toast {
 export type QualityLevel = 'low' | 'medium' | 'high'
 
 /** Which picture the 3D canvas shows. Both views use the same analysis and the same audio mix. */
-export type ViewMode = 'universe' | 'soundstage'
+export type ViewMode = 'universe' | 'soundstage' | 'spectrum'
+
+/** Order of the views in the switch and for the V key. */
+export const VIEW_ORDER: readonly ViewMode[] = ['universe', 'soundstage', 'spectrum']
 /** Camera angles of the Soundstage: listener in front, stage plot from above, or from the side. */
 export type StagePerspective = 'front' | 'top' | 'side'
 
@@ -58,6 +61,8 @@ interface UiState {
   cameraResetToken: number
   focusToken: number
   viewMode: ViewMode
+  /** The 3D scene kept loaded (and shown again) while the 2D Spectrum view is open. */
+  sceneView: 'universe' | 'soundstage'
   stagePerspective: StagePerspective
   /** Increments on every perspective request, so choosing the same one again moves the camera back. */
   stagePerspectiveToken: number
@@ -116,6 +121,7 @@ export const useUiStore = create<UiState>()((set) => ({
   cameraResetToken: 0,
   focusToken: 0,
   viewMode: 'universe',
+  sceneView: 'universe',
   stagePerspective: 'front',
   stagePerspectiveToken: 0,
   stageViewport: null,
@@ -137,7 +143,7 @@ export const useUiStore = create<UiState>()((set) => ({
     set((s) => (side === 'left' ? { leftPanelOpen: !s.leftPanelOpen } : { rightPanelOpen: !s.rightPanelOpen })),
   requestCameraReset: () => set((s) => ({ cameraResetToken: s.cameraResetToken + 1 })),
   requestFocus: () => set((s) => ({ focusToken: s.focusToken + 1 })),
-  setViewMode: (viewMode) => set({ viewMode }),
+  setViewMode: (viewMode) => set(viewMode === 'spectrum' ? { viewMode } : { viewMode, sceneView: viewMode }),
   setStagePerspective: (stagePerspective) =>
     set((s) => ({ stagePerspective, stagePerspectiveToken: s.stagePerspectiveToken + 1 })),
   setStageViewport: (rect) =>

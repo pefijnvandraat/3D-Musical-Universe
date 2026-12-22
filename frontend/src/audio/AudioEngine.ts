@@ -1,5 +1,21 @@
+import {
+  ANALYSER_FFT_SIZE,
+  LEVEL_SAMPLES,
+  configureAnalyser,
+  createStereoBus,
+  createStereoTap,
+  disconnectAll,
+  tapLevels,
+  type LiveLevels,
+  type SpectrumSource,
+  type StereoTap,
+} from './graph'
 import { SOUNDSTAGE_FFT_SIZE } from './analysis/soundstage'
+import { MixRig, type LiveMode, type LiveRig } from './live/rigs'
 import type { LoadedStem, StemDescriptor, StemKind } from './types'
+
+export { ANALYSER_FFT_SIZE, createStereoTap }
+export type { LiveLevels, SpectrumSource, StereoTap }
 
 export type EngineState = 'empty' | 'ready' | 'playing' | 'paused' | 'ended' | 'live'
 
@@ -31,14 +47,7 @@ export interface EngineDebugInfo {
   /** Decoded audio buffers still in memory (drops only after the browser frees them). */
   liveBuffers: number | null
   /** The live input, when one is analysed. It is never connected to the speakers. */
-  liveInput: { channels: number | null; tapChannels: number; monitored: false } | null
-}
-
-/** Latest live input levels in dBFS (-160 for silence). `right` is null for a mono input. */
-export interface LiveLevels {
-  leftDb: number
-  rightDb: number | null
-  peakDb: number
+  liveInput: ({ mode: LiveMode; channels: number | null; tapChannels: number; monitored: false } & Record<string, unknown>) | null
 }
 
 export interface AnalyserEntry {
@@ -46,22 +55,6 @@ export interface AnalyserEntry {
   kind: StemKind
   analyser: AnalyserNode
   stage: StereoTap
-}
-
-/**
- * Stereo analysers for the Soundstage view, tapped before the mute gain like
- * the main analyser. Stereo buffers get left, right and side (L-R)/2
- * analysers; mono buffers only a left one.
- */
-export interface StereoTap {
-  channels: number
-  left: AnalyserNode
-  right: AnalyserNode | null
-  side: AnalyserNode | null
-  /** Node the source connects to. */
-  input: AudioNode
-  /** Every node owned by the tap, disconnected on unload. */
-  nodes: AudioNode[]
 }
 
 interface InternalStem {
@@ -74,66 +67,10 @@ interface InternalStem {
   target: number
 }
 
-interface LiveStem {
-  desc: StemDescriptor
-  source: MediaStreamAudioSourceNode
-  /** Copies a mono input to both sides when the browser does not report the channel count. */
-  upmix: GainNode | null
-  analyser: AnalyserNode
-  stage: StereoTap
-  channels: number | null
-  levelBuffer: Float32Array<ArrayBuffer>
-}
-
-/** Samples (about 45 ms) behind the live level meters. */
-const LEVEL_SAMPLES = 2048
-
-function rmsAndPeakDb(data: Float32Array, from: number): { rms: number; peak: number } {
-  let sum = 0
-  let peak = 0
-  for (let i = from; i < data.length; i++) {
-    const v = data[i]
-    sum += v * v
-    const a = Math.abs(v)
-    if (a > peak) peak = a
-  }
-  const n = data.length - from
-  const toDb = (x: number) => (x > 1e-8 ? 20 * Math.log10(x) : -160)
-  return { rms: toDb(n > 0 ? Math.sqrt(sum / n) : 0), peak: toDb(peak) }
-}
-
 type Listener = (state: EngineState) => void
 
 /** Scheduling look-ahead so every stem starts on exactly the same sample. */
 export const START_LOOKAHEAD = 0.06
-export const ANALYSER_FFT_SIZE = 2048
-
-function configureAnalyser(analyser: AnalyserNode, fftSize: number): AnalyserNode {
-  analyser.fftSize = fftSize
-  analyser.smoothingTimeConstant = 0
-  analyser.minDecibels = -100
-  analyser.maxDecibels = -10
-  return analyser
-}
-
-export function createStereoTap(ctx: BaseAudioContext, channels: number): StereoTap {
-  const left = configureAnalyser(ctx.createAnalyser(), SOUNDSTAGE_FFT_SIZE)
-  if (channels < 2) return { channels: 1, left, right: null, side: null, input: left, nodes: [left] }
-  const splitter = ctx.createChannelSplitter(2)
-  const right = configureAnalyser(ctx.createAnalyser(), SOUNDSTAGE_FFT_SIZE)
-  const side = configureAnalyser(ctx.createAnalyser(), SOUNDSTAGE_FFT_SIZE)
-  const plus = ctx.createGain()
-  const minus = ctx.createGain()
-  plus.gain.value = 0.5
-  minus.gain.value = -0.5
-  splitter.connect(left, 0)
-  splitter.connect(right, 1)
-  splitter.connect(plus, 0)
-  splitter.connect(minus, 1)
-  plus.connect(side)
-  minus.connect(side)
-  return { channels: 2, left, right, side, input: splitter, nodes: [splitter, left, right, side, plus, minus] }
-}
 
 /** Effective gain of a stem given its mute/solo state. Mute always wins. */
 export function mixGain(setting: MixSetting | undefined, anySolo: boolean): number {
@@ -153,18 +90,23 @@ export function mixGain(setting: MixSetting | undefined, anySolo: boolean): numb
  * counting, so visuals cannot drift from the audio.
  *
  * Graph per stem:  source ──► analyser            (pre-mute tap for visuals)
- *                         ├─► stereo tap          (pre-mute left/right/side analysers for the Soundstage)
+ *                         ├─► stereo tap          (pre-mute left/right/side analysers for the Soundstage and Spectrum)
+ *                         ├─► mix bus ─► stereo tap   (all stems together, pre-mute; only with 2+ stems)
  *                         └─► stemGain ─► master ─► destination
  *
- * Live input:      stream source ──► analyser and stereo tap only. It never
- * reaches the destination, so it is not played through the speakers, and its
- * clock is the time since the input started.
+ * Live input: a LiveRig (live/rigs.ts) for Live Mix, Live Studio or Live AI.
+ * It feeds analysers only and never reaches the destination, so it is not
+ * played through the speakers. Its clock is the time since the input started.
  */
 export class AudioEngine {
   private ctx: AudioContext | null = null
   private master: GainNode | null = null
   private stems: InternalStem[] = []
-  private live: LiveStem | null = null
+  /** Pre-mute sum of all stems for the Spectrum view (2+ stems only). */
+  private mixBus: GainNode | null = null
+  private mixTap: StereoTap | null = null
+  private live: LiveRig | null = null
+  private readonly levelBuffer = new Float32Array(Math.max(SOUNDSTAGE_FFT_SIZE, LEVEL_SAMPLES))
   private liveStartCtxTime = 0
   private state: EngineState = 'empty'
   private startCtxTime = 0
@@ -248,6 +190,11 @@ export class AudioEngine {
       })
       this.mix.set(s.id, { muted: false, solo: false })
     }
+    if (this.stems.length > 1) {
+      this.mixBus = createStereoBus(ctx)
+      this.mixTap = createStereoTap(ctx, 2)
+      this.mixBus.connect(this.mixTap.input)
+    }
     this.durationSec = Math.max(...stems.map((s) => s.buffer.duration))
     this.pausedAt = 0
     this.startOffset = 0
@@ -263,6 +210,9 @@ export class AudioEngine {
       for (const node of s.stage.nodes) node.disconnect()
     }
     this.stems = []
+    if (this.mixBus) disconnectAll([this.mixBus, ...(this.mixTap?.nodes ?? [])])
+    this.mixBus = null
+    this.mixTap = null
     this.releaseLive()
     this.mix.clear()
     this.durationSec = 0
@@ -273,40 +223,26 @@ export class AudioEngine {
   }
 
   /**
-   * Replaces the current track with a live input. The stream feeds only the
-   * analysers, so it is analysed without being played back (no echo or
-   * feedback). `channels` is what the browser reports; when it is unknown the
+   * Replaces the current track with a live input analysed as one whole mix
+   * (Live Mix). `channels` is what the browser reports; when it is unknown the
    * input is up-mixed so a mono signal shows as centred instead of hard left.
    * Stopping the stream's tracks is the caller's job.
    */
   loadLive(stream: MediaStream, channels: number | null, desc: StemDescriptor): void {
     this.unload()
-    const ctx = this.context
-    const source = ctx.createMediaStreamSource(stream)
-    const analyser = configureAnalyser(ctx.createAnalyser(), ANALYSER_FFT_SIZE)
-    const stage = createStereoTap(ctx, channels === 1 ? 1 : 2)
-    let upmix: GainNode | null = null
-    source.connect(analyser)
-    if (channels === null) {
-      upmix = ctx.createGain()
-      upmix.channelCount = 2
-      upmix.channelCountMode = 'explicit'
-      upmix.channelInterpretation = 'speakers'
-      source.connect(upmix)
-      upmix.connect(stage.input)
-    } else {
-      source.connect(stage.input)
-    }
-    this.live = {
-      desc,
-      source,
-      upmix,
-      analyser,
-      stage,
-      channels,
-      levelBuffer: new Float32Array(SOUNDSTAGE_FFT_SIZE),
-    }
-    this.liveStartCtxTime = ctx.currentTime
+    this.installLive(new MixRig(this.context, stream, channels, desc))
+  }
+
+  /** Replaces the current track (or live input) with a live graph built on `this.context`. */
+  loadLiveRig(rig: LiveRig): void {
+    if (this.live === rig) return
+    this.unload()
+    this.installLive(rig)
+  }
+
+  private installLive(rig: LiveRig): void {
+    this.live = rig
+    this.liveStartCtxTime = this.context.currentTime
     this.setState('live')
   }
 
@@ -314,41 +250,55 @@ export class AudioEngine {
     return this.live !== null
   }
 
-  /** Current live input levels from the stereo tap, or null when nothing live is loaded. */
+  get liveRig(): LiveRig | null {
+    return this.live
+  }
+
+  /** Current live input levels from the input tap, or null when nothing live is loaded. */
   liveLevels(): LiveLevels | null {
-    const live = this.live
-    if (!live) return null
-    const buf = live.levelBuffer
-    const from = buf.length - LEVEL_SAMPLES
-    live.stage.left.getFloatTimeDomainData(buf)
-    const left = rmsAndPeakDb(buf, from)
-    let right: { rms: number; peak: number } | null = null
-    if (live.stage.right) {
-      live.stage.right.getFloatTimeDomainData(buf)
-      right = rmsAndPeakDb(buf, from)
-    }
-    return { leftDb: left.rms, rightDb: right ? right.rms : null, peakDb: Math.max(left.peak, right?.peak ?? -160) }
+    return this.live ? tapLevels(this.live.inputTap, this.levelBuffer) : null
+  }
+
+  /** Level per input channel (Live Studio), or null. */
+  channelLevels(): number[] | null {
+    return this.live?.channelLevels() ?? null
+  }
+
+  /** Raw peak level of each live part, measured like liveLevels(), so input and parts can be timed against each other. */
+  partLevels(): Record<string, number> | null {
+    if (!this.live) return null
+    const out: Record<string, number> = {}
+    for (const p of this.live.parts) out[p.desc.id] = tapLevels(p.stage, this.levelBuffer).peakDb
+    return out
+  }
+
+  /** Signals the Spectrum view can show: all parts together first, then each part. */
+  spectrumSources(): SpectrumSource[] {
+    if (this.live) return this.live.spectrumSources()
+    const out: SpectrumSource[] = []
+    if (this.mixTap)
+      out.push({ id: 'all', label: 'All parts together', note: 'Sum of every part, before mute, solo and volume', tap: this.mixTap })
+    for (const s of this.stems)
+      out.push({ id: s.desc.id, label: s.desc.label, note: 'Before mute, solo and volume', tap: s.stage })
+    return out
   }
 
   private releaseLive(): void {
     const live = this.live
     if (!live) return
     this.live = null
-    live.source.disconnect()
-    live.upmix?.disconnect()
-    live.analyser.disconnect()
-    for (const node of live.stage.nodes) node.disconnect()
+    live.dispose()
   }
 
   get analysers(): AnalyserEntry[] {
     const entries = this.stems.map((s) => ({ id: s.desc.id, kind: s.desc.kind, analyser: s.analyser, stage: s.stage }))
-    if (this.live) entries.push({ id: this.live.desc.id, kind: this.live.desc.kind, analyser: this.live.analyser, stage: this.live.stage })
+    for (const p of this.live?.parts ?? []) entries.push({ id: p.desc.id, kind: p.desc.kind, analyser: p.analyser, stage: p.stage })
     return entries
   }
 
   get stemDescriptors(): StemDescriptor[] {
     const descs = this.stems.map((s) => s.desc)
-    if (this.live) descs.push(this.live.desc)
+    for (const p of this.live?.parts ?? []) descs.push(p.desc)
     return descs
   }
 
@@ -428,10 +378,10 @@ export class AudioEngine {
       channels[s.desc.id] = s.stage.channels
     }
     const live = this.live
-    if (live) channels[live.desc.id] = live.stage.channels
+    if (live) for (const p of live.parts) channels[p.desc.id] = p.stage.channels
     return {
       state: this.state,
-      stemCount: this.stems.length + (live ? 1 : 0),
+      stemCount: this.stems.length + (live?.parts.length ?? 0),
       activeSources: this.stems.filter((s) => s.source !== null).length,
       contextState: this.ctx?.state ?? 'none',
       sampleRate: this.ctx?.sampleRate ?? 0,
@@ -441,7 +391,9 @@ export class AudioEngine {
       gainTargets,
       channels,
       liveBuffers: this.finalizer ? this.liveBuffers : null,
-      liveInput: live ? { channels: live.channels, tapChannels: live.stage.channels, monitored: false } : null,
+      liveInput: live
+        ? { mode: live.mode, channels: live.inputChannels, tapChannels: live.inputTap.channels, monitored: false, ...live.stats() }
+        : null,
     }
   }
 
@@ -485,6 +437,7 @@ export class AudioEngine {
       source.buffer = s.buffer
       source.connect(s.analyser)
       source.connect(s.stage.input)
+      if (this.mixBus) source.connect(this.mixBus)
       source.connect(s.gain)
       source.start(when, Math.min(offset, s.buffer.duration))
       s.source = source
