@@ -9,3 +9,6 @@ numpy>=1.26
 soundfile>=0.12.1
 torch>=2.1
 demucs==4.1.0
+# Local audio bridge for Live Studio (all channels of an audio interface). MIT licence;
+# the Windows wheel includes PortAudio with WASAPI, WDM-KS, DirectSound, MME and ASIO.
+sounddevice>=0.5.1

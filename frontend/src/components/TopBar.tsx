@@ -11,6 +11,7 @@ import { CollapseIcon, ExpandIcon, HelpIcon, MicIcon, SparkIcon, UploadIcon } fr
 const VIEW_OPTIONS: { id: ViewMode; name: string; description: string }[] = [
   { id: 'universe', name: 'Universe', description: 'Each instrument as its own animated shape around a central star' },
   { id: 'soundstage', name: 'Soundstage', description: 'Each instrument placed by stereo position, frequency and estimated depth' },
+  { id: 'spectrum', name: 'Spectrum', description: 'Frequency spectrum (FFT) of the whole signal or one part, in dBFS' },
 ]
 
 export function useFilePicker(): { open: () => void; input: ReactElement } {

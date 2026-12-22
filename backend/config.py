@@ -49,6 +49,18 @@ def _env_path(name: str, default: Path) -> Path:
     return Path(raw).expanduser().resolve() if raw else default
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return default
+    value = raw.strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f"{name} must be 1 or 0, got {raw!r}")
+
+
 @dataclass(frozen=True)
 class Settings:
     cache_dir: Path = BACKEND_DIR / "cache"
@@ -77,6 +89,17 @@ class Settings:
     )
     #: When this folder exists the backend also serves the built web app.
     frontend_dist: Path = REPO_DIR / "frontend" / "dist"
+    #: Live AI: model, and seconds of new audio per separation step (0 = chosen from the measured speed).
+    live_model: str = "umxhq"
+    live_hop_seconds: float = 0.0
+    #: Seconds kept back from the end of each window, so every kept part has context on both sides.
+    live_margin_seconds: float = 0.5
+    #: Local audio bridge (Live Studio with every channel of an interface).
+    bridge_enabled: bool = True
+    #: Lists a simulated 8-channel interface with fixed test signals (tests and demonstrations).
+    bridge_simulated: bool = False
+    #: Uses the ASIO-enabled PortAudio build that python-sounddevice ships (SD_ENABLE_ASIO).
+    bridge_asio: bool = False
 
     @property
     def max_upload_bytes(self) -> int:
@@ -103,4 +126,10 @@ def load_settings() -> Settings:
         if origins
         else defaults.cors_origins,
         frontend_dist=_env_path("MU3D_FRONTEND_DIST", defaults.frontend_dist),
+        live_model=os.environ.get("MU3D_LIVE_MODEL", defaults.live_model),
+        live_hop_seconds=_env_float("MU3D_LIVE_HOP_SECONDS", defaults.live_hop_seconds),
+        live_margin_seconds=_env_float("MU3D_LIVE_MARGIN_SECONDS", defaults.live_margin_seconds),
+        bridge_enabled=_env_bool("MU3D_BRIDGE", defaults.bridge_enabled),
+        bridge_simulated=_env_bool("MU3D_BRIDGE_SIMULATED", defaults.bridge_simulated),
+        bridge_asio=_env_bool("MU3D_BRIDGE_ASIO", defaults.bridge_asio),
     )

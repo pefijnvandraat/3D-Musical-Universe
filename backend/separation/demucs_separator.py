@@ -17,6 +17,7 @@ from config import Settings, log_text
 
 from .base import (
     CancelCheck,
+    LiveWindow,
     ModelSpec,
     ProgressCallback,
     SeparationCancelled,
@@ -213,3 +214,11 @@ class DemucsSeparator:
         out = out[0] * std + mean
         on_progress(1.0)
         return {name: out[i].cpu().numpy().astype(np.float32) for i, name in enumerate(model.sources)}
+
+    def live_window(self, model_id: str) -> LiveWindow:
+        """Share the service's device choice, not the file models, with Live AI."""
+        from separation import umxhq
+
+        if model_id != umxhq.MODEL_ID:
+            raise SeparationUnavailable("Set MU3D_LIVE_MODEL to umxhq and restart the service.")
+        return umxhq.load_window(self.device())

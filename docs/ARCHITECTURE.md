@@ -7,7 +7,7 @@ This document explains how the parts of the system work together. The [README](.
 The system has two parts:
 
 1. **The web app** (`frontend/`). React, TypeScript and Vite for the interface, Three.js through React Three Fiber and Drei for the 3D scene, Zustand for state, Tailwind CSS for styling and the Web Audio API for playback and analysis.
-2. **The separation service** (`backend/`). A FastAPI service that runs Demucs on PyTorch to split a song into parts ("stems"), and stores the result.
+2. **The local service** (`backend/`). FastAPI runs Demucs on PyTorch for uploaded songs and stores the results. Live AI uses Open-Unmix HQ on short windows of stereo audio without storing the input. The optional audio bridge reads local interface channels. Live connections are local only.
 
 ```mermaid
 sequenceDiagram
@@ -44,7 +44,7 @@ When the service is not running, an uploaded song is played and shown as one com
 |---|---|
 | `app/` | `controller.ts` runs the main use cases (load demo, upload and separate, load a cached song, play, pause, seek, restart, start, switch and stop live input) and connects the audio engine, analysis and stores. `diagnostics.ts` registers read-only probes on `window.__MU3D__` for tests. |
 | `api/` | Typed client for the separation service, including upload progress and cancellation. |
-| `audio/` | `AudioEngine.ts` (playback and live analysis), `fileValidation.ts`, `demo/` (generated demo song), `live/` (opening and releasing live inputs) and `analysis/` (per-part feature extraction). |
+| `audio/` | `AudioEngine.ts` (playback and live analysis), `graph.ts` (shared analyser and tap helpers), `fileValidation.ts`, `demo/` (generated demo song), `live/` (browser capture, the Live Mix/AI/Studio graphs, service clients, binary formats, playout scheduler, Studio mapping rules) and `analysis/` (per-part feature extraction and the calibrated spectrum). |
 | `instruments/` | One React component per instrument shape, colour palettes and the instrument registry. |
 | `scenes/` | Canvas, camera, orbit layout, central anchor, background environments, post-processing, quality governor and presets. |
 | `shaders/` | Shared GLSL snippets and material factories. |
@@ -70,25 +70,61 @@ The stereo tap is a `ChannelSplitterNode` feeding three analysers (FFT size 8192
 
 ### Live input
 
-`audio/live/LiveCapture.ts` opens and closes one live input (microphone, USB audio interface or mixing desk) with `getUserMedia`. It has no Web Audio code and takes `navigator.mediaDevices` through a small interface, so unit tests pass a fake.
+`audio/live/LiveCapture.ts` opens and closes one browser input (microphone, USB audio interface or mixing desk) with `getUserMedia`. It has no Web Audio code and takes `navigator.mediaDevices` through a small interface, so unit tests pass a fake. `audio/live/rigs.ts` builds the Web Audio graph for each of the three live modes behind one `LiveRig` interface (`parts`, `inputTap`, `mixTap`, `spectrumSources()`, `channelLevels()`, `stats()`, `dispose()`). `AudioEngine.loadLiveRig()` installs a rig like a song: the analysis, the Soundstage and the Spectrum read its parts exactly as they read the parts of a file.
 
 ```text
-MediaStream ──► MediaStreamAudioSourceNode ──► analyser                 (Universe analysis)
-                                   └─[up-mix]─► stereo tap              (Soundstage)
-                                                (no path to the master gain or the speakers)
+Live Mix     MediaStream ─► source ─► analyser + stereo tap                       (one part, "Live input")
+
+Live Studio  MediaStream ─┐
+             bridge audio ┴► splitter ─► per-channel meters
+                                  └─► one gain (mono) or merger (stereo pair) per instrument
+                                        ─► analyser + stereo tap, and the "all" bus
+
+Live AI      MediaStream ─► source ─► input tap ("now")
+                              └─► capture worklet ─► WebSocket ─► AI service on 127.0.0.1
+             AI service ─► WebSocket ─► playout scheduler ─► one buffer source per part and the delayed whole input
+                                                             ─► analyser + stereo tap per part, and the "all" bus
+
+None of these graphs has a path to the master gain or the speakers.
 ```
 
-- **Permission only on Start.** Nothing calls `getUserMedia` until the user presses *Start live input*, after the dialog has explained what happens. The device list (`enumerateDevices`) is read only after the user opens the dialog. Names stay neutral ("Audio input 1") until the browser shows them after access is allowed.
-- **Raw sound.** The request asks for `channelCount: { ideal: 2 }` and turns off `echoCancellation`, `noiseSuppression` and `autoGainControl`, because they change levels and stereo. `track.getSettings()` reports what the browser actually delivered: the channel count, the device and any processing it kept on, which the app shows to the user.
-- **Channels.** A known mono input gets a mono tap, so the Soundstage reports *Mono input*. A known stereo or larger input goes straight into the stereo tap, whose splitter uses channels 1 and 2. When the browser does not report the channel count, a gain node with `channelCount 2`, `explicit` and `speakers` up-mixes the input first, so a mono signal shows centred instead of hard left.
-- **Not monitored.** The live source connects to the analysers only. It never reaches the master gain or the speakers, so there is no feedback, and nothing is recorded or uploaded. Volume, solo and mute do not apply.
-- **Clock.** In the engine state `live`, `getCurrentTime()` returns the time since the input started, from the same `AudioContext` clock. Play, pause, seek and restart do nothing. The Soundstage analysis treats `live` like `playing`.
-- **Races and clean-up.** Every `open()` gets a token. A stream that arrives after a newer start, a stop or a file load is stopped at once, so repeated Start and Stop clicks never leave an input open. Switching inputs stops the old tracks before the new stream is used. Stopping disconnects every live node and stops every track. Loading a song, a cached song or the demo stops live input first. A track `ended` event (device unplugged or switched off) stops live input and tells the user; `mute`/`unmute` events show that the system paused the input. A `devicechange` listener, added only after the dialog was opened, keeps the device list current.
-- **Errors.** `NotAllowedError` and `SecurityError` (blocked), `NotFoundError` (no input), `OverconstrainedError` (the selected input is gone), `NotReadableError` and `AbortError` (in use or blocked by the system), an insecure page and a missing API each get a plain message that says what to do.
+- **Permission only on Start.** Nothing calls `getUserMedia` until the user presses Start, after the dialog has explained what happens. The device list (`enumerateDevices`) is read only after the user opens the dialog. Live AI checks that the service reports support for the expected model before it asks for the microphone. The actual download and speed check happen afterwards and can still fail. The audio bridge does not use browser permission: the service opens the interface only when Start is pressed and closes it on Stop.
+- **Raw sound.** Mix and AI prefer `channelCount: { ideal: 2 }`. Studio prefers 32, not an exact requirement. The app requests no `echoCancellation`, `noiseSuppression` or `autoGainControl` and reports processing left on by the browser. Channel counts from `track.getSettings()` are hints, not proof of signal.
+- **Not monitored.** No live graph reaches the master gain or the speakers. Analysers and the capture worklet are pulled by the audio thread without an output connection (the worklet feeds a 32-sample analyser that is never read). Volume, solo and mute do not apply.
+- **Clock.** In the engine state `live`, `getCurrentTime()` returns the time since the input started, from the same `AudioContext` clock.
+- **Races and clean-up.** Every start gets a token, in `LiveCapture` and in the controller. A stream, service message or bridge block that arrives after a newer start, a stop or a file load is ignored and released. Stopping closes the WebSockets (after a `stop` message), posts `stop` to the worklet, disconnects every node and stops every track. A track `ended` event, a closed bridge or a bridge that stops sending sound stops live input and tells the user.
+- **Errors.** Browser errors (`NotAllowedError`, `NotFoundError`, `OverconstrainedError`, `NotReadableError`, insecure page, missing API) and service errors (not running, old version, model missing, interface gone) each get a plain message that says what to do.
 - **Permissions-Policy.** The service and the Vite servers send `microphone=(self), camera=(), geolocation=(), display-capture=()`.
-- **Levels.** `audioEngine.liveLevels()` reads the left and right analysers' waveforms (the latest 2048 samples) and returns RMS and peak in dBFS for the meters in the live bar.
 
-The live input is one part of kind `mix` with the id `live`. It reuses the Universe's whole-song shape and the Soundstage's analysis unchanged. Live AI separation, system or tab audio, network audio and multichannel routing are not part of this first phase.
+#### Live AI
+
+1. The capture worklet (`loadCaptureWorklet`, loaded from a Blob URL once per context) posts 4096-frame stereo blocks with their `currentFrame`. After eight unacknowledged blocks it skips and counts new blocks until the main thread catches up. `AiRig.stream()` takes the first block's frame as the origin of the timeline.
+2. `LiveAIClient` sends each block as `MU3A` (16-byte header: magic, frame count, start frame; then interleaved float32). When more than 1 MiB (about 3 seconds) is waiting, it skips the block and counts it; the service fills gaps with silence. Browser service clients and the Vite proxy require loopback addresses. The service also checks the requesting client and page origin.
+3. The service (`backend/live/streaming.py`) keeps one window plus two hops in a ring. It takes the newest complete hop, counts skipped hops, and returns only the region with context on both sides for all four sources. At start it measures the second of two passes to choose a hop with 30% headroom. At most three results wait for delivery; the oldest is dropped and counted.
+4. Results come back as `MU3S` (32-byte header: magic, frames, group count, sequence, start in seconds, skipped seconds; then planar float32 per group and channel). Group 0 is the input itself, then one group per source.
+5. `PlayoutScheduler` places every group of a result on the same sample: `origin + start + delay`. The delay is the service's estimate plus 0.5 s. A result that arrives late is cut to the part still in the future, and the delay is raised by the lateness plus a 0.5 s margin (up to 30 s); a result entirely in the past is dropped. Because the delayed input and all parts share one start time, the parts stay in sync with each other and with the "whole input, delayed" signal.
+6. If the service fails, the controller keeps the same `MediaStream` and installs a `MixRig`, so the user does not have to grant permission again.
+
+`backend/separation/umxhq.py` uses the four [Open-Unmix HQ checkpoints](https://zenodo.org/records/3370489) with [published MIT terms](https://api.datacite.org/dois/10.5281/zenodo.3370489). PyTorch checks the hash prefixes on download and loads only weights. Each four-second window uses one 44.1 kHz stereo STFT (4096-sample Hann, 1024-sample hop). Four bidirectional networks estimate masks; proportional masks share the mixture phase and sum to one, with unassigned bins sent to Other. Inverse STFT returns stereo parts of the original length. This avoids a separate torchaudio dependency and iterative filtering, at the cost of possible bleed and changes between windows. These are estimates, not isolated studio recordings. The file separation models are not used for live input.
+
+#### Live Studio
+
+`studio.ts` supports up to 32 inputs and 32 instrument rows. A row is a mono channel or an ordered pair of distinct channels. `defaultAssignments()` joins named "X left"/"X right" inputs. `kindFromName()` uses names only, never the sound. Before permission, two choices are provisional. `resizeMapping()` preserves valid mappings and adds newly discovered channels. The selected device must match the active one to apply edits. `StudioRig.remap()` rebuilds only the instrument nodes, leaving channel meters and capture running.
+
+**Browser.** For mono and stereo, a `MediaStreamAudioSourceNode` feeds a `ChannelSplitterNode`. In a Chromium test a synthetic four-channel stream reported four inputs but this node mixed them down to two. For wider or unknown inputs, `openStudioFrames()` therefore checks for audio support in `MediaStreamTrackProcessor`. It requests an eight-frame queue, checks the first `AudioData` frame for actual width, then copies discrete planes into one scheduled `AudioBuffer` per frame. The reader is cancelled on disposal and frames are closed after use. If a known multichannel stream delivers no frame within five seconds, Studio stops with a bridge suggestion instead of silently using a downmix. If the API is unavailable or video-only, ordinary Web Audio uses the reported count with a warning for wider inputs. If neither source reports a width, only input 1 is used. Check the meters: a channel may be silent or the driver may have reduced the feed. No missing channels are synthesized.
+
+**Local audio bridge.** `backend/live/bridge.py` opens the device through python-sounddevice and PortAudio. The service resamples to the page's sample rate and sends `MU3B` blocks (16-byte header: magic, channel count, frames, sequence; then interleaved float32). Its queue holds at most 0.5 s and drops the oldest audio when the page is slow. Bridge blocks and direct browser frames share a `PlayoutScheduler` with an initial 0.15 s lead. A gap over one second resets the timeline to avoid permanently late streams.
+
+### Spectrum
+
+`audio/analysis/spectrum.ts` turns the stereo taps that already exist for every part (8192-point FFT, Blackman window, no analyser smoothing) into a calibrated spectrum:
+
+- **Calibration.** `AnalyserNode` returns `20·log10(|X|/N)` per bin. For a sine of amplitude A at a bin centre this is `A/2 · 0.42` (the Blackman coherent gain), so the view adds `20·log10(2/0.42)` dB: a full-scale sine reads 0 dBFS.
+- **Power, not decibels.** Bins are converted to power before anything is combined. *Combined* is the average power of left and right, so opposite-phase content keeps its level; it is never the decibel average or a sum of samples.
+- **Peak and bands.** The loudest frequency is interpolated from the peak bin and its neighbours, and its level is the sum of the whole main lobe divided by the window's mean square, so it does not depend on where the tone falls between bins. Octave bands are the summed power from `centre/√2` to `centre·√2`.
+- **Display.** One value per pixel column on a log frequency axis from 20 Hz to `min(22 kHz, Nyquist)`; columns narrower than a bin interpolate, columns wider than a bin take the loudest bin. Smoothing (0.12 s), peak hold (1.5 s, then 12 dB/s) and the readout (every 250 ms) all run on elapsed time.
+- **Sources.** `AudioEngine.spectrumSources()` returns, for a file, the sum of all parts (`all`) and each part; for a live rig, what `LiveRig.spectrumSources()` offers. All taps sit before mute, solo and volume.
+- **Rendering.** `SpectrumView` draws on a 2D canvas with its own `requestAnimationFrame` loop that also calls `driveAnalysis()`, so the analysis and Soundstage values stay current. While the Spectrum is shown, the 3D canvas stays mounted but hidden with `frameloop="never"`, so switching views never rebuilds the scene or touches the audio graph.
 
 ### Analysis
 
@@ -109,7 +145,7 @@ All values are smoothed with separate attack and release times (fast up, slower 
 
 Feature objects are created once and updated in place. Instrument components read them inside `useFrame` and never during React rendering, so there is no React work and no garbage per frame.
 
-**Why no AudioWorklet?** The analysers already run on the audio thread, and the per-frame work on the main thread is a few small array operations (measured median 2.5 to 3.2 ms for the whole app per frame). Pitch detection, the heaviest step, runs in a Web Worker. An AudioWorklet would add complexity without a measurable gain. The trade-off: analysis samples once per drawn frame, so at very low frame rates (below about 20 fps) a very short hit can fall between two samples.
+**Why no AudioWorklet for analysis?** The analysers already run on the audio thread, and the per-frame work on the main thread is a few small array operations (measured median 2.5 to 3.2 ms for the whole app per frame). Pitch detection, the heaviest step, runs in a Web Worker. An AudioWorklet would add complexity without a measurable gain. The trade-off: analysis samples once per drawn frame, so at very low frame rates (below about 20 fps) a very short hit can fall between two samples. Live AI uses a small AudioWorklet to capture timestamped blocks independently of rendering and count any skipped blocks.
 
 ### Soundstage analysis
 
@@ -192,10 +228,11 @@ The scene (`scenes/InstrumentLayer.tsx` and `InstrumentSlot.tsx`) asks the regis
 - Sliders give readable values (for example "1 minute 7 seconds of 3 minutes 56 seconds" for the timeline and "80%" for volume).
 - Each Solo and Mute button names its part ("Solo Vocals") and reports its state with `aria-pressed`.
 - Meters that change all the time are not announced. A polite live region announces only meaningful events: separation finished, errors and song changes.
-- The Universe/Soundstage switch and the perspective buttons are toggle buttons with `aria-pressed`. The 3D area's name and description change with the view.
+- The Universe/Soundstage/Spectrum switch and the perspective buttons are toggle buttons with `aria-pressed`. The 3D area's name and description change with the view.
 - The Soundstage has a semantic data table with the same information as the 3D picture, in a keyboard-scrollable region (`tabindex="0"`). The response time slider speaks its value in seconds.
-- Keyboard shortcuts are ignored while a slider or text field has focus. `V` switches between the two views.
-- The live input dialog is a native modal `<dialog>` named by its level-1 heading. The browser handles focus, `Esc` and the backdrop, and `autofocus` puts focus on *Start live input* (or on the input list while live). It explains what happens before any permission request. Errors appear in an `alert`; starting, stopping and disconnecting are announced once through the polite live region. The live bar's level meters are hidden from screen readers; a text line gives the levels and updates at most twice a second without being announced. When the dialog closes and the control that opened it is gone, focus moves to *Stop live input*; after stopping, focus moves to *Live input* in the top bar.
+- The Spectrum is an ordinary 2D canvas (`role="img"`) whose label is a summary sentence (source, loudest frequency and level), plus visible text with the same facts: an `<output>` with the level at the inspected frequency, the loudest frequency and the total level, and a captioned table of octave-band levels. The inspected frequency is a native range input with `aria-valuetext` in hertz; pointing at the chart moves it too. The signal is a native select, the channel choice is a radio `<fieldset>` and peak hold is a checkbox. The readout updates four times a second and is not a live region (`aria-live="off"`).
+- Keyboard shortcuts are ignored while a slider or text field has focus. `V` cycles through the three views.
+- The live input dialog is a native modal `<dialog>` named by its level-1 heading. The browser handles focus, `Esc` and the backdrop, and `autofocus` puts focus on the Start button (or on the input list while live). The three modes are native radio buttons in a `<fieldset>` with a `<legend>`; a mode that cannot be used says why next to it. Nothing starts or is applied when a choice changes: Start and *Apply mapping* are explicit buttons. Each mapping row has labelled native inputs and selects ("Instrument 2 input"). It explains what happens before any permission request. Errors appear in an `alert`; starting, stopping, falling back to Live Mix and disconnecting are announced once through the polite live region. The live bar's level and channel meters are hidden from screen readers; a text line gives the levels and updates at most twice a second without being announced. When the dialog closes and the control that opened it is gone, focus moves to *Stop live input*; after stopping, focus moves to *Live input* in the top bar.
 
 ## Separation service
 
@@ -204,12 +241,18 @@ The scene (`scenes/InstrumentLayer.tsx` and `InstrumentSlot.tsx`) asks the regis
 | Folder | Responsibility |
 |---|---|
 | `api/routes.py` | HTTP endpoints and input checks |
+| `api/live_routes.py` | Live AI and audio bridge WebSockets, bridge device list, bounded send queues |
+| `live/protocol.py` | Binary block formats shared with the web app (`MU3A`, `MU3S`, `MU3B`) |
+| `live/streaming.py` | `LiveSeparator`: bounded input ring, window and hop timing, skipping when behind |
+| `live/bridge.py` | Audio interface list and capture through PortAudio, optional ASIO, a simulated 8-channel device for tests, resampling |
+| `live/security.py` | Accepts live connections only from this computer and from the app's own pages |
 | `models/schemas.py` | Pydantic response models |
 | `processing/audio_io.py` | Probing and decoding (FFmpeg when available, otherwise libsndfile), resampling to 44.1 kHz stereo, writing 16-bit FLAC |
 | `processing/jobs.py` | `JobManager`: queue, single worker thread, progress, cancellation, cache |
 | `processing/stem_postprocess.py` | Merging unreliable parts, exact length matching, clipping protection |
 | `separation/base.py` | `Separator` interface (so tests can use a stand-in) |
 | `separation/demucs_separator.py` | Demucs models, device choice, progress callback, GPU-to-CPU fallback |
+| `separation/umxhq.py` | Live AI checkpoint loading, stereo masks and waveform reconstruction |
 | `config.py` | Settings from environment variables, ASCII-safe log text |
 | `main.py` | App factory, CORS, upload size limit, `Permissions-Policy` header, static hosting of the built web app |
 
@@ -234,10 +277,10 @@ Song names can contain any character, while a Windows console often uses code pa
 
 | Level | Tool | Focus |
 |---|---|---|
-| Unit (web) | Vitest + jsdom | Analysis maths, onset and pitch detection, each instrument reacting only to its own generated signal, audio engine scheduling with a fake `AudioContext`, live input with fake devices, streams and tracks, layout and settings |
-| Unit and API (service) | pytest + FastAPI TestClient | All endpoints, errors, cache, cancel, delete, post-processing, with a stand-in separator |
-| Real AI | pytest (marked `slow`) | Real Demucs on generated drums-and-bass audio, and a real server process |
-| Browser | Playwright with Chromium (software WebGL) | Upload errors, playback, seek, synchronisation, solo/mute, independent reactions, camera, clicking shapes in 3D, presets, settings, full screen, help, resource release, measured frame rate; live input with a fake `navigator.mediaDevices` whose devices are panned test tones in real `MediaStream`s |
+| Unit (web) | Vitest + jsdom | Analysis maths, spectrum calibration (sine levels, opposite phase, bands, axis), onset and pitch detection, each instrument reacting only to its own generated signal, audio engine scheduling with a fake `AudioContext`, live input with fake devices, streams and tracks, binary formats, playout scheduler, Studio mapping rules, layout and settings |
+| Unit and API (service) | pytest + FastAPI TestClient | All endpoints, errors, cache, cancel, delete, post-processing, with a stand-in separator; live separation timing, skipping and queues, the bridge with a simulated 8-channel device, and the local-only checks |
+| Real AI | pytest (marked `slow`) | Real Demucs on generated drums-and-bass audio, a real server process, and Open-Unmix HQ window timing, stem energy and mix reconstruction |
+| Browser | Playwright with Chromium (software WebGL) | Upload errors, playback, seek, synchronisation, solo/mute, independent reactions, camera, clicking shapes in 3D, presets, settings, full screen, help, resource release, measured frame rate; live input with a fake `navigator.mediaDevices` whose devices are panned test tones in real `MediaStream`s; the Spectrum with generated WAV tones at known levels, opposite phase and silence; Live Studio with browser channels and a mocked 8-channel bridge; Live AI with a mocked service that returns known parts, checking that every part plays on the same sample and stays in sync |
 | End to end | Playwright + running service | A real song from upload through AI separation to playback |
 
 The demo song (`audio/demo/demoSong.ts`) is generated from a fixed seed, so tests can rely on known sections: an intro with strings and piano (0-4 s), a groove that adds bass and drums (4-12 s), the full band (12-20 s), a breakdown with vocals and piano (20-24 s) and a finale (24-32 s).

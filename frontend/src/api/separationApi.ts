@@ -53,6 +53,24 @@ export interface HealthDto {
   default_model: string
   max_upload_mb: number
   supported_extensions: string[]
+  /** Missing on services older than the live modes. */
+  live_ai?: LiveAiHealth
+  bridge?: BridgeHealth
+}
+
+export interface LiveAiHealth {
+  available: boolean
+  model: string
+  model_label: string
+  reason: string | null
+}
+
+export interface BridgeHealth {
+  available: boolean
+  reason: string | null
+  simulated: boolean
+  asio: boolean
+  host_apis: string[]
 }
 
 export class ApiError extends Error {

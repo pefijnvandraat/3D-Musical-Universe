@@ -42,7 +42,7 @@ function stageView(size: CanvasSize, fov: number): StageView {
 /** Changes whenever the Soundstage home pose would change, so a running camera move can follow the layout. */
 function homeKey(size: CanvasSize, fov: number): string {
   const ui = useUiStore.getState()
-  if (ui.viewMode !== 'soundstage') return 'universe'
+  if (ui.sceneView !== 'soundstage') return 'universe'
   return JSON.stringify([ui.stagePerspective, stageView(size, fov)])
 }
 
@@ -52,7 +52,7 @@ function homeKey(size: CanvasSize, fov: number): string {
  */
 function homePose(size: CanvasSize, fov: number): { position: THREE.Vector3; target: THREE.Vector3 } {
   const ui = useUiStore.getState()
-  if (ui.viewMode === 'soundstage') {
+  if (ui.sceneView === 'soundstage') {
     const pose = fitStagePose(ui.stagePerspective, stageView(size, fov))
     return { position: new THREE.Vector3(...pose.position), target: new THREE.Vector3(...pose.target) }
   }
@@ -61,7 +61,7 @@ function homePose(size: CanvasSize, fov: number): { position: THREE.Vector3; tar
 
 /** Positions of the shapes the camera can focus on in the current view. */
 function focusPositions(): Map<string, THREE.Vector3> {
-  return useUiStore.getState().viewMode === 'soundstage' ? stagePositions : slotPositions
+  return useUiStore.getState().sceneView === 'soundstage' ? stagePositions : slotPositions
 }
 
 /** Mouse orbit (left drag), zoom (wheel), pan (right drag), auto-orbit, reset and focus. */
@@ -73,7 +73,7 @@ export function CameraRig() {
   const autoOrbit = useSettingsStore((s) => s.autoOrbit)
   const resetToken = useUiStore((s) => s.cameraResetToken)
   const focusToken = useUiStore((s) => s.focusToken)
-  const viewMode = useUiStore((s) => s.viewMode)
+  const viewMode = useUiStore((s) => s.sceneView)
   const perspectiveToken = useUiStore((s) => s.stagePerspectiveToken)
   const anim = useRef({ active: false, home: false, homeKey: '', toPos: new THREE.Vector3(), toTarget: new THREE.Vector3() })
   const firstView = useRef(true)

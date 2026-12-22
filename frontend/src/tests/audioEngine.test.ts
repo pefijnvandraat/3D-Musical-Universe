@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { AudioEngine, START_LOOKAHEAD, mixGain } from '../audio/AudioEngine'
+import { encodeOutputChunk, decodeOutputChunk } from '../audio/live/protocol'
+import { AiRig, BRIDGE_DELAY_SECONDS, StudioRig } from '../audio/live/rigs'
+import type { StudioAssignment } from '../audio/live/studio'
 import type { LoadedStem } from '../audio/types'
 
 /**
@@ -16,16 +19,19 @@ class FakeParam {
 class FakeNode {
   connections: FakeNode[] = []
   outputs: number[] = []
+  inputs: number[] = []
   disconnected = false
-  connect(node: FakeNode, output = 0) {
+  connect(node: FakeNode, output = 0, input = 0) {
     this.connections.push(node)
     this.outputs.push(output)
+    this.inputs.push(input)
     return node
   }
   disconnect() {
     this.disconnected = true
     this.connections = []
     this.outputs = []
+    this.inputs = []
   }
 }
 
@@ -82,6 +88,26 @@ class FakeContext {
     const splitter = new FakeNode() as FakeNode & { numberOfOutputs: number }
     splitter.numberOfOutputs = outputs
     return splitter
+  }
+  mergers: FakeNode[] = []
+  createChannelMerger(inputs: number) {
+    const merger = new FakeNode() as FakeNode & { numberOfInputs: number }
+    merger.numberOfInputs = inputs
+    this.mergers.push(merger)
+    return merger
+  }
+  createBuffer(channels: number, frames: number, sampleRate: number) {
+    const data = Array.from({ length: channels }, () => new Float32Array(frames))
+    return {
+      numberOfChannels: channels,
+      length: frames,
+      sampleRate,
+      duration: frames / sampleRate,
+      data,
+      copyToChannel(src: Float32Array, ch: number) {
+        data[ch].set(src)
+      },
+    }
   }
   createBufferSource() {
     const s = new FakeSource(this)
@@ -356,7 +382,7 @@ describe('AudioEngine live input', () => {
     expect(analysers[0]).toMatchObject({ id: 'live', kind: 'mix' })
     expect(nodes.has(analysers[0].analyser as unknown as FakeNode)).toBe(true)
     expect(nodes.has(analysers[0].stage?.right as unknown as FakeNode)).toBe(true)
-    expect(engine.debugInfo().liveInput).toEqual({ channels: 2, tapChannels: 2, monitored: false })
+    expect(engine.debugInfo().liveInput).toEqual({ mode: 'mix', channels: 2, tapChannels: 2, monitored: false })
   })
 
   it('treats a mono input as mono and up-mixes an input of unknown width so it shows centred', () => {
@@ -417,5 +443,192 @@ describe('AudioEngine live input', () => {
     expect(secondNodes.every((n) => n.disconnected)).toBe(true)
     expect(engine.getState()).toBe('empty')
     expect(engine.analysers).toHaveLength(0)
+  })
+})
+
+describe('Spectrum sources for files', () => {
+  it('offers all parts together first and feeds it from every stem before mute', async () => {
+    const { ctx, engine } = setup()
+    const sources = engine.spectrumSources()
+    expect(sources.map((s) => s.id)).toEqual(['all', 'vocals', 'drums', 'bass'])
+    await engine.play()
+    const allInput = sources[0].tap.input as unknown as FakeNode
+    for (const s of ctx.sources) expect(reachable(s).has(allInput)).toBe(true)
+    // The sum is taken before the mute gains: muting a stem does not change what feeds it.
+    engine.setMix({ vocals: { muted: true, solo: false } })
+    expect(reachable(ctx.sources[0]).has(allInput)).toBe(true)
+    expect(reachable(allInput).has(ctx.destination)).toBe(false)
+  })
+
+  it('has no separate sum for a single stem and releases the sum on unload', () => {
+    const one = setup({ mix: 20 })
+    expect(one.engine.spectrumSources().map((s) => s.id)).toEqual(['mix'])
+    const { engine } = setup()
+    const tapNodes = engine.spectrumSources()[0].tap.nodes as unknown as FakeNode[]
+    engine.unload()
+    expect(tapNodes.every((n) => n.disconnected)).toBe(true)
+    expect(engine.spectrumSources()).toEqual([])
+  })
+})
+
+describe('Live Studio rig', () => {
+  const stream = {} as MediaStream
+  const two: StudioAssignment[] = [
+    { id: 'p1', label: 'Lead vocal', kind: 'vocals', left: 0, right: null },
+    { id: 'p2', label: 'Acoustic guitar', kind: 'guitar', left: 1, right: null },
+  ]
+
+  function browserStudio(assignments = two) {
+    const ctx = new FakeContext()
+    ctx.state = 'running'
+    const engine = new AudioEngine(() => ctx as unknown as AudioContext)
+    const rig = new StudioRig(engine.context, { kind: 'browser', stream, channels: 2 }, assignments)
+    engine.loadLiveRig(rig)
+    return { ctx, engine, rig, source: ctx.streamSources[0].node }
+  }
+
+  it('shows each assigned channel as its own instrument and never reaches the speakers', () => {
+    const { ctx, engine, source } = browserStudio()
+    expect(engine.analysers.map((a) => [a.id, a.kind])).toEqual([
+      ['p1', 'vocals'],
+      ['p2', 'guitar'],
+    ])
+    expect(engine.stemDescriptors.map((d) => d.label)).toEqual(['Lead vocal', 'Acoustic guitar'])
+    expect(reachable(source).has(ctx.destination)).toBe(false)
+    // Mono channels give mono taps: the Soundstage must not invent a stereo position.
+    expect(engine.analysers.map((a) => a.stage.channels)).toEqual([1, 1])
+    expect(engine.spectrumSources().map((s) => s.id)).toEqual(['all', 'p1', 'p2'])
+    expect(engine.debugInfo().liveInput).toMatchObject({ mode: 'studio', source: 'browser', channels: 2, parts: 2 })
+    expect(engine.channelLevels()).toHaveLength(2)
+  })
+
+  it('remaps channels without reopening the input', () => {
+    const { ctx, engine, rig, source } = browserStudio()
+    const oldParts = engine.analysers.map((a) => a.analyser as unknown as FakeNode)
+    rig.remap([{ id: 'p1', label: 'Keys', kind: 'piano', left: 1, right: 0 }])
+    expect(ctx.streamSources).toHaveLength(1)
+    expect(oldParts.every((n) => n.disconnected)).toBe(true)
+    expect(engine.analysers.map((a) => [a.id, a.kind, a.stage.channels])).toEqual([['p1', 'piano', 2]])
+    const splitters = source.connections.filter((n) => (n as FakeNode & { numberOfOutputs?: number }).numberOfOutputs === 2)
+    // The first splitter belongs to the input's level tap; the last one is the studio channel splitter.
+    const splitter = splitters[splitters.length - 1]
+    const merger = ctx.mergers[0]
+    const toMerger = splitter.connections.flatMap((n, i) => (n === merger ? [[splitter.outputs[i], splitter.inputs[i]]] : []))
+    // Input 2 is the left side of the pair, input 1 the right side.
+    expect(toMerger).toEqual([
+      [1, 0],
+      [0, 1],
+    ])
+    // The channel meters stay connected after a remap.
+    expect(engine.channelLevels()).toHaveLength(2)
+    expect(splitter.connections.filter((n) => n instanceof FakeAnalyser)).toHaveLength(2)
+  })
+
+  it('plays bridge blocks back to back on the audio clock and catches up after a stall', () => {
+    const ctx = new FakeContext()
+    ctx.state = 'running'
+    const engine = new AudioEngine(() => ctx as unknown as AudioContext)
+    const names = ['Vocal', 'Kick', 'Bass', 'Gtr', 'Keys L', 'Keys R', 'Str', 'Room']
+    const assignments = names.map((label, i) => ({ id: `p${i + 1}`, label, kind: 'other' as const, left: i, right: null }))
+    const rig = new StudioRig(engine.context, { kind: 'bridge', channels: 8, sampleRate: 48000 }, assignments)
+    engine.loadLiveRig(rig)
+    const block = Array.from({ length: 8 }, (_, c) => new Float32Array(960).fill(c / 10))
+    for (let i = 0; i < 3; i++) rig.pushBlock(block, 48000)
+    expect(ctx.starts.map((s) => s.when)).toEqual([0, 1, 2].map((i) => 10 + BRIDGE_DELAY_SECONDS + i * 0.02))
+    expect(ctx.starts.every((s) => s.offset === 0)).toBe(true)
+    const bus = ctx.sources[0].connections[0]
+    expect(ctx.sources.every((s) => s.connections[0] === bus)).toBe(true)
+    expect(reachable(bus).has(ctx.destination)).toBe(false)
+    // A 0.5 s stall: the next block would start in the past, so it is cut and the buffer grows.
+    ctx.currentTime += 0.5
+    rig.pushBlock(block, 48000)
+    expect(rig.scheduler?.lateBlocks).toBe(1)
+    expect(rig.scheduler?.delay).toBeGreaterThan(BRIDGE_DELAY_SECONDS)
+    rig.pushBlock(block, 48000)
+    const last = ctx.starts[ctx.starts.length - 1]
+    expect(last.offset).toBe(0)
+    expect(last.when).toBeGreaterThan(ctx.currentTime)
+    engine.unload()
+    expect(ctx.sources.every((s) => s.stopped && s.disconnected)).toBe(true)
+  })
+})
+
+describe('Live AI rig', () => {
+  class FakeWorklet extends FakeNode {
+    static last: FakeWorklet | null = null
+    port = { onmessage: null as ((e: { data: unknown }) => void) | null, posted: [] as unknown[], postMessage(m: unknown) { this.posted.push(m) } }
+    constructor(
+      readonly ctx: unknown,
+      readonly name: string,
+      readonly options: Record<string, unknown>,
+    ) {
+      super()
+      FakeWorklet.last = this
+    }
+  }
+
+  function setupAi() {
+    vi.stubGlobal('AudioWorkletNode', FakeWorklet)
+    const ctx = new FakeContext()
+    ctx.state = 'running'
+    const engine = new AudioEngine(() => ctx as unknown as AudioContext)
+    const sources = ['drums', 'bass', 'other', 'vocals'].map((id) => ({ id, desc: { id, kind: id as 'drums', label: id } }))
+    const rig = new AiRig(engine.context, {} as MediaStream, 2, sources, 8)
+    engine.loadLiveRig(rig)
+    const worklet = FakeWorklet.last as FakeWorklet
+    vi.unstubAllGlobals()
+    return { ctx, engine, rig, worklet, source: ctx.streamSources[0].node }
+  }
+
+  function capture(worklet: FakeWorklet, start: number) {
+    worklet.port.onmessage?.({ data: { start, left: new Float32Array(4096), right: new Float32Array(4096), skipped: 0 } })
+  }
+
+  it('sends input blocks on a timeline that starts at zero, and only after streaming starts', () => {
+    const { ctx, rig, worklet, source } = setupAi()
+    expect(worklet.name).toBe('mu3d-capture')
+    expect(worklet.options).toMatchObject({ channelCount: 2, channelCountMode: 'explicit' })
+    expect(reachable(source).has(ctx.destination)).toBe(false)
+    const sent: number[] = []
+    capture(worklet, 441000)
+    expect(rig.capturedBlocks).toBe(0)
+    rig.stream((start) => sent.push(start))
+    capture(worklet, 441000 + 4096)
+    capture(worklet, 441000 + 8192)
+    expect(sent).toEqual([0, 4096])
+    expect(worklet.port.posted).toEqual(['ack', 'ack', 'ack'])
+  })
+
+  it('starts every separated part and the delayed input on the same sample', () => {
+    const { ctx, engine, rig, worklet } = setupAi()
+    rig.stream(() => undefined)
+    capture(worklet, 441000) // context time 10 s
+    const groups = Array.from({ length: 5 }, (_, g) => [new Float32Array(44100).fill(g), new Float32Array(44100).fill(g)] as [Float32Array, Float32Array])
+    rig.pushChunk(decodeOutputChunk(encodeOutputChunk(1, 0, 0, groups)), 44100)
+    rig.pushChunk(decodeOutputChunk(encodeOutputChunk(2, 1, 0, groups)), 44100)
+    expect(ctx.starts).toHaveLength(10)
+    expect(new Set(ctx.starts.slice(0, 5).map((s) => s.when))).toEqual(new Set([10 + 8]))
+    expect(new Set(ctx.starts.slice(5).map((s) => s.when))).toEqual(new Set([10 + 8 + 1]))
+    // Group 0 (the input itself) feeds the delayed whole-input tap; groups 1-4 feed the parts.
+    const parts = engine.analysers
+    expect(parts.map((p) => p.id)).toEqual(['drums', 'bass', 'other', 'vocals'])
+    parts.forEach((p, i) => expect(reachable(ctx.sources[i + 1]).has(p.analyser as unknown as FakeNode)).toBe(true))
+    expect(engine.spectrumSources().map((s) => s.id)).toEqual(['input-now', 'all', 'drums', 'bass', 'other', 'vocals'])
+  })
+
+  it('cuts a late chunk, waits longer from then on, and cleans up', () => {
+    const { ctx, engine, rig, worklet } = setupAi()
+    rig.stream(() => undefined)
+    capture(worklet, 441000)
+    ctx.currentTime = 10 + 8.5
+    const groups = Array.from({ length: 5 }, () => [new Float32Array(44100), new Float32Array(44100)] as [Float32Array, Float32Array])
+    rig.pushChunk(decodeOutputChunk(encodeOutputChunk(1, 0, 0, groups)), 44100)
+    expect(ctx.starts[0].offset).toBeCloseTo(0.525, 3)
+    expect(rig.delaySeconds).toBeGreaterThan(9)
+    expect(engine.debugInfo().liveInput).toMatchObject({ mode: 'ai', lateChunks: 1 })
+    engine.unload()
+    expect(worklet.port.posted).toContain('stop')
+    expect(worklet.disconnected).toBe(true)
+    expect(ctx.sources.every((s) => s.stopped)).toBe(true)
   })
 })

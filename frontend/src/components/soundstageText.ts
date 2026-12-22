@@ -38,8 +38,11 @@ export function describeDepth(f: SoundstageFeatures): CellText {
   return { main: `${depthZone(f.depth)} ${Math.round(f.depth * 100)}%`, detail: `${f.depthConfidence} confidence` }
 }
 
-/** Short reasons why a measurement is limited, in the order a listener would ask about them. `live` words them for a live input. */
-export function evidenceNotes(f: SoundstageFeatures, live = false): string[] {
+/**
+ * Short reasons why a measurement is limited, in the order a listener would ask about them. `live` words them for a
+ * live input; `studio` means each part is one channel the user named, so "Other" is not a mixture of instruments.
+ */
+export function evidenceNotes(f: SoundstageFeatures, live = false, studio = false): string[] {
   const notes: string[] = []
   if (f.evidence === 'mono-file')
     notes.push(
@@ -49,7 +52,7 @@ export function evidenceNotes(f: SoundstageFeatures, live = false): string[] {
     )
   if (f.evidence === 'identical')
     notes.push('Left and right are identical: exact centre. Width and stereo depth cues cannot be measured.')
-  if (f.kind === 'other') notes.push('Mixture of several instruments: its placement is an average.')
+  if (f.kind === 'other' && !studio) notes.push('Mixture of several instruments: its placement is an average.')
   if (f.kind === 'mix')
     notes.push(
       live

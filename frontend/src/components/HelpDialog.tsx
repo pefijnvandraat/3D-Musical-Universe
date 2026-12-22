@@ -9,7 +9,7 @@ const SHORTCUTS: [string, string][] = [
   ['S / M', 'Solo or mute the selected instrument'],
   ['Esc', 'Clear the selection'],
   ['R', 'Reset the camera'],
-  ['V', 'Switch between Universe and Soundstage'],
+  ['V', 'Switch between Universe, Soundstage and Spectrum'],
   ['F', 'Full screen'],
   ['H', 'Open or close this help'],
 ]
@@ -78,11 +78,22 @@ export function HelpDialog() {
         <li>Mono files, parts with identical left and right, and mixtures such as "Other instruments" are marked in the Soundstage panel. Its table lists the same information as text.</li>
       </ul>
 
+      <h3 className="mt-4 font-semibold text-white">Spectrum view</h3>
+      <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
+        <li>Choose <strong>Spectrum</strong> at the top (or press V) to see how loud each frequency is right now, from 20 Hz to 22 kHz (or the highest frequency the input carries).</li>
+        <li>Left to right is frequency on a logarithmic scale. Bottom to top is level in dBFS: 0 dBFS is a full-scale tone, and every 6 dB is about half or double the signal.</li>
+        <li>Choose the <strong>Signal</strong>: all parts together, or one separated part or input channel. Show left and right as separate lines, or combined. Combined uses the energy of both sides, so sounds in opposite phase do not cancel out.</li>
+        <li>Move the pointer over the chart, or use the <strong>Inspect frequency</strong> slider, to read one frequency. The table below lists the level per octave as text.</li>
+        <li>The spectrum is measured before the volume and Mute, so it shows the signal itself. Changing the view does not pause or change the sound.</li>
+      </ul>
+
       <h3 className="mt-4 font-semibold text-white">Live input</h3>
       <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
-        <li>Choose <strong>Live input</strong> to show a microphone, USB audio interface or mixing desk as it sounds. The browser asks for permission only when you press Start.</li>
-        <li>The sound is analysed in this browser only. It is not recorded, saved or uploaded, and it is not played through your speakers.</li>
-        <li>The input appears as one whole mix in the Universe and the Soundstage. Instruments are not separated live, so there is no Solo or Mute.</li>
+        <li>Choose <strong>Live input</strong> to show a microphone, USB audio interface, mixing desk or DAW output as it sounds. The browser asks for permission only when you press Start.</li>
+        <li><strong>Live Mix</strong> shows the input as one whole mix.</li>
+        <li><strong>Live AI</strong> uses Open-Unmix HQ on this computer to estimate vocals, drums, bass and other from stereo music. The first run downloads about 143 MB of MIT-licensed weights from Zenodo. The bottom bar shows the delay and any skipped audio. If separation stops, the same input continues as Live Mix.</li>
+        <li><strong>Live Studio</strong> shows up to 32 channels as the instruments you choose. Press Start, then open Input settings to check the meters and name or pair channels. Some browsers and drivers only deliver mono or stereo. If channels are missing or silent, try the <em>local audio bridge</em>.</li>
+        <li>The sound is analysed on this computer only. It is not recorded, saved or uploaded, and it is not played through your speakers.</li>
         <li>Left and right need a stereo input. Built-in microphones are usually mono and show everything in the middle.</li>
         <li>Stop releases the input at once. Loading a file or the demo also stops it. If the device is unplugged, the app says so and stops.</li>
       </ul>
@@ -115,6 +126,10 @@ export function HelpDialog() {
         <li>Slow or choppy graphics: lower <em>Scene complexity</em> or <em>Particle density</em> on the right.</li>
         <li>
           Live input blocked: allow microphone access for this page in the browser's site settings, then press Start again.
+        </li>
+        <li>
+          Live AI or the audio bridge not available: start the backend (see above). The audio bridge also needs the{' '}
+          <code className="rounded bg-white/10 px-1">sounddevice</code> package; see the README.
         </li>
       </ul>
     </dialog>

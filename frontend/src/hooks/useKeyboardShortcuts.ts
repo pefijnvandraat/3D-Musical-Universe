@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { seekBy, togglePlay } from '../app/controller'
 import { usePlayerStore } from '../state/playerStore'
 import { useStemsStore } from '../state/stemsStore'
-import { useUiStore } from '../state/uiStore'
+import { useUiStore, VIEW_ORDER } from '../state/uiStore'
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
@@ -63,7 +63,7 @@ export function useKeyboardShortcuts(toggleFullscreen: () => void): void {
           break
         case 'v':
         case 'V':
-          ui.setViewMode(ui.viewMode === 'universe' ? 'soundstage' : 'universe')
+          ui.setViewMode(VIEW_ORDER[(VIEW_ORDER.indexOf(ui.viewMode) + 1) % VIEW_ORDER.length])
           break
         case 'Escape':
           if (stems.selectedId) stems.select(null)

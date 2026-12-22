@@ -5,6 +5,7 @@ import {
   audioConstraints,
   describeCaptureError,
   listInputs,
+  openStudioFrames,
   type LiveEnvironment,
   type MediaDevicesLike,
 } from '../audio/live/LiveCapture'
@@ -63,6 +64,59 @@ function setup(getUserMedia: MediaDevicesLike['getUserMedia'], secure = true) {
 }
 
 describe('LiveCapture', () => {
+  it('cancels a stalled multichannel read without switching silently to a downmix', async () => {
+    const { stream } = makeStream('Desk', { channelCount: 4 })
+    const { capture } = setup(async () => stream)
+    const session = await capture.open('', true)
+    if (!session) throw new Error('Expected the simulated input')
+    const cancel = vi.fn()
+    vi.useFakeTimers()
+    vi.stubGlobal('AudioData', class {})
+    vi.stubGlobal('MediaStreamTrackProcessor', class {
+      readable = new ReadableStream({ cancel })
+    })
+    try {
+      const result = expect(openStudioFrames(session)).rejects.toThrow('separate audio channels')
+      await vi.runAllTimersAsync()
+      await result
+      expect(cancel).toHaveBeenCalledOnce()
+    } finally {
+      capture.close()
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('uses audio frame width over device metadata and falls back when the processor only supports video', async () => {
+    const { stream } = makeStream('Desk', { channelCount: 6 })
+    const { capture } = setup(async () => stream)
+    const session = await capture.open('', true)
+    if (!session) throw new Error('Expected the simulated input')
+    const close = vi.fn()
+    const cancel = vi.fn()
+    vi.stubGlobal('AudioData', class {})
+    try {
+      vi.stubGlobal('MediaStreamTrackProcessor', class {
+        readable = new ReadableStream({
+          start(controller) { controller.enqueue({ numberOfChannels: 4, close }) },
+          cancel,
+        })
+      })
+      const frames = await openStudioFrames(session)
+      expect(frames?.channels).toBe(4)
+      expect(close).toHaveBeenCalledOnce()
+      await frames?.reader.cancel()
+      expect(cancel).toHaveBeenCalledOnce()
+      vi.stubGlobal('MediaStreamTrackProcessor', class {
+        constructor() { throw new TypeError('Video tracks only') }
+      })
+      expect(await openStudioFrames(session)).toBeNull()
+    } finally {
+      capture.close()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('asks for the raw stereo input only when opened', async () => {
     const { stream } = makeStream()
     const getUserMedia = vi.fn(async () => stream)

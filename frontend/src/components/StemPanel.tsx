@@ -3,6 +3,7 @@ import { analysisEngine } from '../app/controller'
 import { paletteFor } from '../instruments/palettes'
 import { getInstrument } from '../instruments/registry'
 import { useAnimationFrame } from '../hooks/useAnimationFrame'
+import { useLiveStore } from '../state/liveStore'
 import { usePlayerStore } from '../state/playerStore'
 import { useSettingsStore } from '../state/settingsStore'
 import { isAudible, useStemsStore, type StemUiState } from '../state/stemsStore'
@@ -107,6 +108,7 @@ export function StemPanel() {
   const restoreMix = useStemsStore((s) => s.restoreMix)
   const changed = stems.some((s) => s.muted || s.solo)
   const live = usePlayerStore((s) => s.track?.source === 'live')
+  const liveMode = useLiveStore((s) => s.active?.mode ?? null)
 
   return (
     <section aria-labelledby="stems-heading" className="glass pointer-events-auto flex min-h-[9rem] w-72 shrink flex-col rounded-2xl p-3">
@@ -138,8 +140,13 @@ export function StemPanel() {
       )}
       {live ? (
         <p className="mt-2 border-t border-white/10 pt-2 text-[0.7rem] leading-relaxed text-white/55" data-testid="live-stem-note">
-          The live input is one whole mix. Instruments are not separated live, and the input is not played through your
-          speakers, so there is no Solo or Mute. The eye only shows or hides the <em>visual</em>.
+          {liveMode === 'ai'
+            ? 'These parts are separated live by the AI on this computer and appear a few seconds after the sound.'
+            : liveMode === 'studio'
+              ? 'Each part is an input channel you named in Input settings. Nothing is guessed from the sound.'
+              : 'The live input is one whole mix. Instruments are not separated in Live Mix.'}{' '}
+          The input is not played through your speakers, so there is no Solo or Mute. The eye only shows or hides the{' '}
+          <em>visual</em>.
         </p>
       ) : (
         <p className="mt-2 border-t border-white/10 pt-2 text-[0.7rem] leading-relaxed text-white/55" hidden={hasSelection}>

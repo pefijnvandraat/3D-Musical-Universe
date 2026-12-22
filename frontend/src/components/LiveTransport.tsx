@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react'
-import { audioEngine, liveLevels, openLiveDialog, stopLive } from '../app/controller'
+import { LIVE_MODE_NAMES, audioEngine, liveLevels, openLiveDialog, stopLive } from '../app/controller'
 import { describeChannels } from '../audio/live/LiveCapture'
 import { useAnimationFrame } from '../hooks/useAnimationFrame'
-import { useLiveStore } from '../state/liveStore'
+import { useLiveStore, type AiSession } from '../state/liveStore'
 import { formatTime, formatTimeSpoken } from '../utils/format'
+import { ChannelMeters } from './ChannelMeters'
 import { MicIcon, StopIcon } from './icons'
 
 /** Meter range: -60 dBFS (empty) to 0 dBFS (full). */
@@ -26,10 +27,24 @@ function MeterRow({ label, barRef }: { label: string; barRef: React.RefObject<HT
   )
 }
 
+/** Short status of Live AI. Not a live region: the controller announces the meaningful changes (ready, failed). */
+function aiStatusText(ai: AiSession): string {
+  if (ai.phase !== 'running') return `${ai.message}...`
+  const parts = [`Parts ${(ai.delaySeconds ?? 0).toFixed(1)} s behind the sound`]
+  if (ai.skippedSeconds > 0.05) parts.push(`${ai.skippedSeconds.toFixed(1)} s skipped (computer too slow)`)
+  if (ai.unsentBlocks > 0) parts.push(`${ai.unsentBlocks} input blocks skipped`)
+  if (ai.droppedChunks > 0) parts.push(`${ai.droppedChunks} results dropped`)
+  if (ai.lateChunks > 0) parts.push(`${ai.lateChunks} late`)
+  return parts.join(', ')
+}
+
 /** Bottom bar while a live input is analysed: elapsed time, levels, and Stop. No timeline or volume, since nothing is played. */
 export function LiveTransport() {
   const active = useLiveStore((s) => s.active)
   const muted = useLiveStore((s) => s.muted)
+  const ai = useLiveStore((s) => s.ai)
+  const applied = useLiveStore((s) => s.appliedAssignments)
+  const bridgeDevices = useLiveStore((s) => s.bridgeDevices)
   const elapsedRef = useRef<HTMLSpanElement>(null)
   const leftRef = useRef<HTMLSpanElement>(null)
   const rightRef = useRef<HTMLSpanElement>(null)
@@ -57,6 +72,14 @@ export function LiveTransport() {
   const levelText = mono || summary.right === null
     ? `Level ${dbText(summary.left)}`
     : `Left ${dbText(summary.left)}, right ${dbText(summary.right)}`
+  const studio = active?.mode === 'studio'
+  const bridge = studio && active?.studioSource === 'bridge'
+  const channelNames = bridge ? (bridgeDevices.find((d) => d.id === active?.deviceId)?.channelNames ?? null) : null
+  const detail = active
+    ? bridge
+      ? `${active.label} - ${active.channels ?? 0} channels through the audio bridge`
+      : `${active.label} - ${describeChannels(active.channels, studio)}`
+    : 'Connecting...'
 
   return (
     <footer className="glass pointer-events-auto flex flex-wrap items-center gap-3 rounded-2xl px-4 py-2.5" aria-label="Live input" data-testid="live-transport">
@@ -70,10 +93,10 @@ export function LiveTransport() {
 
       <div className="min-w-[10rem] max-w-[18rem] shrink">
         <p className="truncate text-sm font-semibold text-white" data-testid="track-title">
-          Live input
+          {active ? LIVE_MODE_NAMES[active.mode] : 'Live input'}
         </p>
         <p className="truncate text-[0.7rem] text-white/60" data-testid="live-detail">
-          {active ? `${active.label} - ${describeChannels(active.channels)}` : 'Connecting...'}
+          {detail}
         </p>
       </div>
 
@@ -97,6 +120,19 @@ export function LiveTransport() {
       <p className="w-40 text-[0.7rem] tabular-nums text-white/70" data-testid="live-levels">
         {levelText}
       </p>
+
+      {studio && (
+        <div className="flex items-center gap-2" data-testid="live-studio-meters">
+          <span className="text-[0.65rem] text-white/60">{applied?.length ?? 0} instruments</span>
+          <ChannelMeters names={channelNames} compact />
+        </div>
+      )}
+
+      {ai && (
+        <p className="max-w-[16rem] text-[0.7rem] text-cyan-100/90" data-testid="live-ai-status">
+          {aiStatusText(ai)}
+        </p>
+      )}
 
       {(muted || summary.silent) && (
         <p className="text-[0.7rem] text-amber-200" data-testid="live-silence">

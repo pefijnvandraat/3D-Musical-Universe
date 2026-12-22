@@ -55,7 +55,7 @@ function makeWav(channels: 1 | 2, seconds = 4, sampleRate = 44100): Buffer {
   return Buffer.concat([header, data])
 }
 
-function viewButton(page: Page, name: 'Universe' | 'Soundstage') {
+function viewButton(page: Page, name: 'Universe' | 'Soundstage' | 'Spectrum') {
   return page.getByRole('group', { name: 'View' }).getByRole('button', { name, exact: true })
 }
 
@@ -98,7 +98,10 @@ test.describe('Soundstage', () => {
     expect(info.topHz).toBeGreaterThanOrEqual(20000)
     expect(info.bandCenters[0]).toBeLessThan(25)
 
-    // The keyboard shortcut switches back, still without touching playback.
+    // The keyboard shortcut moves on to the Spectrum and back to the Universe, still without touching playback.
+    await page.keyboard.press('v')
+    await expect(viewButton(page, 'Spectrum')).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByTestId('soundstage-panel')).toHaveCount(0)
     await page.keyboard.press('v')
     await expect(viewButton(page, 'Universe')).toHaveAttribute('aria-pressed', 'true')
     await expect(page.getByTestId('soundstage-panel')).toHaveCount(0)

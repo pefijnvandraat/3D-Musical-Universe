@@ -3,6 +3,7 @@ import { analysisEngine } from '../app/controller'
 import type { SoundstageFeatures } from '../audio/analysis/soundstage'
 import { paletteFor } from '../instruments/palettes'
 import { formatHz } from '../scenes/soundstage/stageLayout'
+import { useLiveStore } from '../state/liveStore'
 import { usePlayerStore } from '../state/playerStore'
 import { useSettingsStore } from '../state/settingsStore'
 import { useStemsStore } from '../state/stemsStore'
@@ -41,6 +42,7 @@ function buildRows(): StageRow[] {
   const { stems } = useStemsStore.getState()
   const theme = useSettingsStore.getState().theme
   const live = usePlayerStore.getState().track?.source === 'live'
+  const studio = live && useLiveStore.getState().active?.mode === 'studio'
   const rows: StageRow[] = []
   for (const stem of stems) {
     const f = analysisEngine.getStage(stem.id)
@@ -55,7 +57,7 @@ function buildRows(): StageRow[] {
       position: heard ? { main: describePan(f.centerPan), detail: widthText(f, live) } : { main: 'Not heard yet', detail: '' },
       range: describeRange(f),
       depth: describeDepth(f),
-      notes: evidenceNotes(f, live),
+      notes: evidenceNotes(f, live, studio),
     })
   }
   return rows
