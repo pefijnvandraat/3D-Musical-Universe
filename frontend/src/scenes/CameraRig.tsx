@@ -91,7 +91,7 @@ export function CameraRig() {
   }
 
   useEffect(() => {
-    if (resetToken === 0) return
+    if (resetToken === 0 || useUiStore.getState().viewMode === 'spectrum') return
     goHome()
   }, [resetToken])
 
@@ -109,7 +109,7 @@ export function CameraRig() {
   }, [perspectiveToken])
 
   useEffect(() => {
-    if (focusToken === 0) return
+    if (focusToken === 0 || useUiStore.getState().viewMode === 'spectrum') return
     const id = useStemsStore.getState().selectedId
     const c = controls.current
     const p = id ? focusPositions().get(id) : undefined

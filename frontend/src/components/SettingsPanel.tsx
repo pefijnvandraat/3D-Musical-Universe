@@ -139,6 +139,7 @@ export function SettingsPanel() {
   const quality = useUiStore((s) => s.quality)
   const requestCameraReset = useUiStore((s) => s.requestCameraReset)
   const soundstage = useUiStore((s) => s.viewMode === 'soundstage')
+  const spectrum = useUiStore((s) => s.viewMode === 'spectrum')
 
   return (
     <section
@@ -146,14 +147,14 @@ export function SettingsPanel() {
       className="glass pointer-events-auto flex w-72 shrink-0 flex-col gap-3 rounded-2xl p-3"
     >
       <h2 id="settings-heading" className="text-xs font-semibold uppercase tracking-[0.16em] text-white/70">
-        {soundstage ? 'Soundstage display' : 'Visualization'}
+        {soundstage ? 'Soundstage display' : spectrum ? 'Spectrum display' : 'Visualization'}
       </h2>
       {soundstage && <SoundstageSettings />}
-      {!soundstage && <Slider setting="particleDensity" label="Particle density" min={0.25} max={1.5} step={0.05} format={pct} />}
-      {!soundstage && <Slider setting="animationIntensity" label="Animation intensity" min={0} max={2} step={0.05} format={pct} />}
+      {!soundstage && !spectrum && <Slider setting="particleDensity" label="Particle density" min={0.25} max={1.5} step={0.05} format={pct} />}
+      {!soundstage && !spectrum && <Slider setting="animationIntensity" label="Animation intensity" min={0} max={2} step={0.05} format={pct} />}
       <Slider setting="bloomIntensity" label="Bloom (glow)" min={0} max={3} step={0.05} format={times} />
       <Slider setting="cameraSpeed" label="Camera speed" min={0} max={2} step={0.05} format={times} />
-      <Slider setting="sensitivity" label="Visual sensitivity" min={0.25} max={3} step={0.05} format={times} />
+      {!spectrum && <Slider setting="sensitivity" label="Visual sensitivity" min={0.25} max={3} step={0.05} format={times} />}
 
       <div>
         <label htmlFor={themeId} className="field-label">
@@ -167,7 +168,7 @@ export function SettingsPanel() {
           ))}
         </select>
       </div>
-      {!soundstage && (
+      {!soundstage && !spectrum && (
         <div>
           <label htmlFor={complexityId} className="field-label">
             <span>Scene complexity</span>
@@ -187,8 +188,8 @@ export function SettingsPanel() {
       )}
 
       <div className="flex flex-col gap-2 border-t border-white/10 pt-3">
-        {!soundstage && <Toggle setting="autoOrbit" label="Automatic camera orbit" />}
-        <Toggle setting="adaptiveQuality" label="Adapt quality to frame rate" />
+        {!soundstage && !spectrum && <Toggle setting="autoOrbit" label="Automatic camera orbit" />}
+        {!spectrum && <Toggle setting="adaptiveQuality" label="Adapt quality to frame rate" />}
         <Toggle setting="showLabels" label="Instrument labels" />
         <Toggle setting="showStats" label="Show frame rate" />
       </div>

@@ -13,6 +13,8 @@ import { DESK, MIC, installFakeInputs, live, mic, type FakeDevice } from './fake
 
 interface SpectrumInfo {
   sourceId: string | null
+  mixId: string | null
+  layers: { id: string; amplitude: number; peak: { hz: number } | null }[]
   sources: { id: string; label: string; channels: number }[]
   peak: { hz: number; db: number } | null
   binHz: number | null
@@ -256,6 +258,8 @@ test.describe('Live modes', () => {
     await viewButton(page, 'Spectrum').click()
     const info = await spectrum(page)
     expect(info.sources.map((s) => s.id)).toEqual(['live'])
+    expect(info.layers.map((l) => l.id)).toEqual(['live'])
+    await expect(page.getByTestId('spectrum-layers')).toContainText('Live mix')
     await expectPeakNear(page, 'live', DESK.freq)
     await page.getByRole('radio', { name: 'Left and right' }).check()
     await expect
@@ -325,6 +329,7 @@ test.describe('Live modes', () => {
     await viewButton(page, 'Spectrum').click()
     await expect.poll(async () => (await live(page)).channelLevels?.length).toBe(4)
     for (const [i, hz] of [220, 880, 440, 660].entries()) await expectPeakNear(page, `p${i + 1}`, hz)
+    await expect.poll(async () => (await spectrum(page)).layers.map((l) => Math.round(l.peak?.hz ?? 0))).toEqual([220, 880, 440, 660])
     await page.getByTestId('live-settings').click()
     await page.setViewportSize({ width: 390, height: 844 })
     await expect.poll(() => dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
@@ -385,6 +390,7 @@ test.describe('Live modes', () => {
     const sources = (await spectrum(page)).sources
     expect(sources.map((s) => s.label)).toEqual(['All instruments together', 'Kick', 'Snare', 'Bass DI', 'Guitar', 'Vox', 'Spare', 'Keys'])
     expect(sources.find((s) => s.label === 'Keys')?.channels).toBe(2)
+    await expect(page.getByTestId('spectrum-layers').getByRole('button')).toHaveCount(7)
     await expectPeakNear(page, 'p3', 110)
     await expectPeakNear(page, 'p5', 440)
     const late = (await engine(page)) as unknown as { liveInput: { lateBlocks: number; placed: number } }
@@ -422,8 +428,12 @@ test.describe('Live modes', () => {
 
     await viewButton(page, 'Spectrum').click()
     expect((await spectrum(page)).sources.map((s) => s.id)).toEqual(['input-now', 'all', ...AI_SOURCES])
+    expect((await spectrum(page)).mixId).toBe('all')
+    expect((await spectrum(page)).layers.map((l) => l.id)).toEqual(AI_SOURCES)
     await expectPeakNear(page, 'vocals', DESK.freq)
     await expectPeakNear(page, 'input-now', DESK.freq)
+    expect((await spectrum(page)).layers.map((l) => l.id)).toEqual(['input-now'])
+    await page.getByTestId('spectrum-source').selectOption('all')
 
     // Synchronisation: silence the input and time when the input and each part fall silent, all with the same raw meter.
     const timing = await page.evaluate(async () => {

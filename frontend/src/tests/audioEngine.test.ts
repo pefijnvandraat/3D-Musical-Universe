@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { AudioEngine, START_LOOKAHEAD, mixGain } from '../audio/AudioEngine'
+import { SpectrumSignal, spectrumGroup } from '../audio/analysis/spectrumSignal'
 import { encodeOutputChunk, decodeOutputChunk } from '../audio/live/protocol'
 import { AiRig, BRIDGE_DELAY_SECONDS, StudioRig } from '../audio/live/rigs'
 import type { StudioAssignment } from '../audio/live/studio'
@@ -51,6 +52,9 @@ class FakeAnalyser extends FakeNode {
   level = 0
   getFloatTimeDomainData(out: Float32Array) {
     out.fill(this.level)
+  }
+  getFloatFrequencyData(out: Float32Array) {
+    out.fill(-Infinity)
   }
 }
 
@@ -447,6 +451,26 @@ describe('AudioEngine live input', () => {
 })
 
 describe('Spectrum sources for files', () => {
+  it('keeps both sides of the latest waveform and excludes older peaks from its display scale', () => {
+    const { engine } = setup()
+    const source = engine.spectrumSources()[0]
+    source.tap.left.getFloatTimeDomainData = (out) => {
+      out.fill(0)
+      out[0] = 1
+      out[out.length - 1] = 0.25
+    }
+    source.tap.right!.getFloatTimeDomainData = (out) => {
+      out.fill(0)
+      out[out.length - 1] = -0.25
+    }
+    const signal = new SpectrumSignal(source, 48000)
+    signal.update(0.02)
+    expect(signal.samples).toBe(1536)
+    expect(signal.amplitude).toBe(0.25)
+    expect(signal.left.at(-1)).toBe(0.25)
+    expect(signal.right?.at(-1)).toBe(-0.25)
+  })
+
   it('offers all parts together first and feeds it from every stem before mute', async () => {
     const { ctx, engine } = setup()
     const sources = engine.spectrumSources()
@@ -583,6 +607,20 @@ describe('Live AI rig', () => {
   function capture(worklet: FakeWorklet, start: number) {
     worklet.port.onmessage?.({ data: { start, left: new Float32Array(4096), right: new Float32Array(4096), skipped: 0 } })
   }
+
+  it('keeps the incoming signal off the delayed 3D layers, including after a source change', () => {
+    const { engine } = setupAi()
+    const signals = engine.spectrumSources().map((source) => new SpectrumSignal(source, 44100))
+    const group = spectrumGroup(signals, 'previous-device')
+    expect(group.mix.source.id).toBe('all')
+    expect(group.selected).toBe(group.mix)
+    expect(group.parts.map((s) => s.source.id)).toEqual(['drums', 'bass', 'other', 'vocals'])
+    expect(spectrumGroup(signals, 'vocals').mix).toBe(group.mix)
+    const current = spectrumGroup(signals, 'input-now')
+    expect(current.mix.source.id).toBe('input-now')
+    expect(current.parts).toEqual([current.mix])
+    engine.unload()
+  })
 
   it('sends input blocks on a timeline that starts at zero, and only after streaming starts', () => {
     const { ctx, rig, worklet, source } = setupAi()

@@ -32,8 +32,7 @@ export function UniverseCanvas() {
   // The pixel ratio follows the adaptive quality level; it is the main lever for slow GPUs.
   const quality = useUiStore((s) => s.quality)
   const viewMode = useUiStore((s) => s.viewMode)
-  // The Spectrum view is a 2D chart: the 3D scene stays loaded but stops drawing,
-  // so switching back is instant and no GPU resources are rebuilt.
+  // Spectrum projects its own scene. Keep the WebGL scene ready without rendering it twice.
   const scene = useUiStore((s) => s.sceneView)
   return (
     <Canvas
