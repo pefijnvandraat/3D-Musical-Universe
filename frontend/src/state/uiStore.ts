@@ -59,6 +59,10 @@ interface UiState {
   leftPanelOpen: boolean
   rightPanelOpen: boolean
   spectrumSettingsOpen: boolean
+  /** Legend, readings and octave table below the Spectrum chart. */
+  spectrumDetailsOpen: boolean
+  /** All controls hidden so the visualization fills the window. The panel choices above are kept as they are. */
+  controlsHidden: boolean
   cameraResetToken: number
   focusToken: number
   viewMode: ViewMode
@@ -80,6 +84,8 @@ interface UiState {
   setSelectedModel: (model: string) => void
   setHelpOpen: (open: boolean) => void
   togglePanel: (side: 'left' | 'right') => void
+  setSpectrumDetailsOpen: (open: boolean) => void
+  toggleControls: () => void
   requestCameraReset: () => void
   requestFocus: () => void
   setViewMode: (mode: ViewMode) => void
@@ -120,6 +126,8 @@ export const useUiStore = create<UiState>()((set) => ({
   leftPanelOpen: startPanels.left,
   rightPanelOpen: startPanels.right,
   spectrumSettingsOpen: false,
+  spectrumDetailsOpen: true,
+  controlsHidden: false,
   cameraResetToken: 0,
   focusToken: 0,
   viewMode: 'universe',
@@ -146,6 +154,11 @@ export const useUiStore = create<UiState>()((set) => ({
     if (s.viewMode === 'spectrum') return { spectrumSettingsOpen: !s.spectrumSettingsOpen }
     return { rightPanelOpen: !s.rightPanelOpen }
   }),
+  setSpectrumDetailsOpen: (spectrumDetailsOpen) => set({ spectrumDetailsOpen }),
+  toggleControls: () => set((s) => ({
+    controlsHidden: !s.controlsHidden,
+    announcement: s.controlsHidden ? 'Controls shown.' : 'Controls hidden. Press C or Show controls to bring them back.',
+  })),
   requestCameraReset: () => set((s) => ({ cameraResetToken: s.cameraResetToken + 1 })),
   requestFocus: () => set((s) => ({ focusToken: s.focusToken + 1 })),
   setViewMode: (viewMode) => set(viewMode === 'spectrum' ? { viewMode } : { viewMode, sceneView: viewMode }),

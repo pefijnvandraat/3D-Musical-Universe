@@ -29,10 +29,29 @@ Music Universe 3D turns a song into a living 3D galaxy. You upload a music file.
 - **See where each part sits in the mix.** The *Soundstage* view places every part by its stereo position, its frequency range and an estimated depth. See [Soundstage view](#soundstage-view).
 - **Watch the spectrum flow.** In *Spectrum*, a 3D waterfall shows the last few seconds of the frequency spectrum, newest at the front, coloured by the instrument or voice that is loudest at each frequency. Choose lines, a mountain landscape or a top view, read any frequency, or choose *Flat* for a detailed chart. This works for files, the demo and every live mode. See [Spectrum view](#spectrum-view).
 - **Show a live input in three ways.** *Live Mix* shows a microphone, audio interface, mixing desk or DAW output as one mix. *Live AI* estimates vocals, drums, bass and other on this computer. *Live Studio* maps separate inputs to instruments you name, in the browser or through the local audio bridge. Live input is analysed only: never recorded, sent to another computer or played back. See [Live input](#live-input).
+- **Clear the screen.** Fold away either side panel or the readings under the Spectrum chart, or hide all controls at once. See [Hiding the controls](#hiding-the-controls).
 
 | Separation in progress | Instrument selected | Harmonic Crystal preset |
 |---|---|---|
 | ![Separation progress with time estimate](docs/images/processing.png) | ![Bass selected, with its activity card](docs/images/instrument-selected.png) | ![Harmonic Crystal preset](docs/images/preset-crystal.png) |
+
+## Hiding the controls
+
+Every view can be shown without controls, for example on a big screen or during a performance.
+
+- **Hide controls** (the sliders button at the top right, or `C`) hides the top bar, both side panels, the Soundstage legend, the Spectrum controls and readings, and the player at the bottom. The picture fills the window.
+- **Show controls** in the top-right corner, or `C` again, brings everything back exactly as you left it: open and closed panels, settings, the selected instrument and the Spectrum choices.
+- Music, live input and the Spectrum history keep going. Space, the arrow keys and `V` still work while the controls are hidden.
+- During live input, the live status and **Stop** stay in the corner, so the input can always be stopped.
+- The side panel buttons fold each side panel away on its own. Under the Spectrum chart, **Legend, readings and octave table** folds that part away in 3D and Flat, and the chart grows into the space.
+
+| All controls hidden | Spectrum with all controls hidden | Spectrum readings folded away |
+|---|---|---|
+| ![The Universe filling the window, with only Show controls in the corner](docs/images/controls-hidden-universe.png) | ![The Spectrum waterfall filling the window](docs/images/controls-hidden-spectrum.png) | ![The Spectrum chart taller, with the readings folded into one line](docs/images/spectrum-readings-folded.png) |
+| **Soundstage with all controls hidden** | **Live input with all controls hidden** | **On a phone** |
+| ![The Soundstage camera moved closer to fill the window](docs/images/controls-hidden-soundstage.png) | ![Live input with only the live status, Stop and Show controls in the corner](docs/images/controls-hidden-live.png) | ![The waterfall filling a 390-pixel-wide screen](docs/images/controls-hidden-narrow.png) |
+
+When the controls are hidden or a side panel opens or closes, the Soundstage camera moves to fit the new free space, unless you have moved the camera yourself. On a tall screen the 3D Spectrum also grows upwards, up to twice its usual height.
 
 ## Soundstage view
 
@@ -114,7 +133,7 @@ Choose **Spectrum** at the top, or press `V` until it is selected. The view open
 
 **Time is real time.** New graphs follow the audio clock, not the screen's frame rate, so one step is always 50 ms of sound. When playback pauses, the waterfall stands still. A seek or a restart starts a new history from that point. If the computer is too busy to draw for more than a quarter of a second, that moment stays empty, because there is no measurement for it.
 
-**Explore.** Select a name under the chart to show that part alone, and select it again for all parts. The eye in the Instruments panel hides a part's colour and leaves the sound unchanged. Drag to rotate, scroll or pinch to zoom, and use **Reset view** or `R` to return. With the chart focused, use the arrow keys to rotate, `+` and `-` to zoom and `Home` to reset. Pause a song to look at the last few seconds at leisure. Choose **Flat** for a larger, straight-on chart of the current spectrum.
+**Explore.** Select a name under the chart to show that part alone, and select it again for all parts. The eye in the Instruments panel hides a part's colour and leaves the sound unchanged. Drag to rotate, scroll or pinch to zoom, and use **Reset view** or `R` to return. With the chart focused, use the arrow keys to rotate, `+` and `-` to zoom and `Home` to reset. Pause a song to look at the last few seconds at leisure. Choose **Flat** for a larger, straight-on chart of the current spectrum. Select **Legend, readings and octave table** under the chart to fold that part away and give the chart more room.
 
 | Flat: one separated part, left and right | Flat: Live AI | Waterfall on a narrow screen |
 |---|---|---|
@@ -426,6 +445,7 @@ What the tests check:
 | Live AI in the browser: parts play a fixed delay behind the input and in the same frame as each other, the AI failing falls back to Live Mix without a new permission request, a missing model never asks for the microphone, stopping closes the connection and releases the input | `frontend\src\tests\liveModes.test.ts`, `frontend\src\tests\audioEngine.test.ts`, `frontend\e2e\livemodes.spec.ts` |
 | Live Studio: 32-channel mapping rules, four distinct browser tones, remapping and restart, an 8-channel bridge interface with channel names and a stereo pair, a silent channel, a device that disappears, switching between modes, files and the demo | `frontend\src\tests\liveModes.test.ts`, `frontend\e2e\livemodes.spec.ts`, `backend\tests\test_live.py` |
 | Spectrum: calibration, stereo, octave bands, the waterfall history (fixed 50 ms steps, pause, seek, gaps, 10 s cap), honest part colouring and Live AI timing; in the browser known tones, silence, cancelling parts, loudest-part naming, styles and colours, camera, keyboard, 3D/Flat switching, demo, live inputs and narrow windows | `frontend\src\tests\spectrum.test.ts`, `frontend\src\tests\audioEngine.test.ts`, `frontend\e2e\spectrum.spec.ts`, `frontend\e2e\livemodes.spec.ts` |
+| Hiding controls: folding the Spectrum readings in 3D and Flat (the chart is redrawn larger, history and playback continue), hiding and showing all controls with the button and `C` (panel choices kept, focus, Space and `V` still work), the Soundstage camera moving into the freed space, the Spectrum filling desktop and phone windows, Stop reachable during live input | `frontend\src\tests\logic.test.ts`, `frontend\e2e\controls.spec.ts` |
 | Permissions-Policy header on pages and API responses | `backend\tests\test_api.py` |
 | Memory and GPU resources are released when changing songs | `frontend\src\tests\audioEngine.test.ts`, `frontend\e2e\app.spec.ts` |
 | Real song from upload to playback | `frontend\e2e\separation.spec.ts` |

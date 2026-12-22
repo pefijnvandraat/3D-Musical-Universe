@@ -30,7 +30,8 @@ export function useKeyboardShortcuts(toggleFullscreen: () => void): void {
       const hasTrack = status !== 'empty' && status !== 'live'
       const inDialog = (e.target as HTMLElement | null)?.closest?.('dialog')
       if (inDialog && e.key !== 'Escape') return
-      const onButton = (e.target as HTMLElement | null)?.tagName === 'BUTTON'
+      // Space activates buttons and the summary of a collapsible section; it only plays and pauses elsewhere.
+      const onButton = ['BUTTON', 'SUMMARY'].includes((e.target as HTMLElement | null)?.tagName ?? '')
 
       switch (e.key) {
         case ' ':
@@ -64,6 +65,10 @@ export function useKeyboardShortcuts(toggleFullscreen: () => void): void {
         case 'v':
         case 'V':
           ui.setViewMode(VIEW_ORDER[(VIEW_ORDER.indexOf(ui.viewMode) + 1) % VIEW_ORDER.length])
+          break
+        case 'c':
+        case 'C':
+          ui.toggleControls()
           break
         case 'Escape':
           if (stems.selectedId) stems.select(null)

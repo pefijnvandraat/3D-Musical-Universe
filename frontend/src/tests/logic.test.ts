@@ -4,7 +4,7 @@ import { fovForAspect, minimumSeparation, orbitPosition, orbitRadiusFor } from '
 import { nextQuality } from '../scenes/PerformanceGovernor'
 import { isAudible, useStemsStore } from '../state/stemsStore'
 import { useSettingsStore } from '../state/settingsStore'
-import { initialPanels } from '../state/uiStore'
+import { initialPanels, useUiStore } from '../state/uiStore'
 import { PRESETS } from '../scenes/presets'
 
 describe('file validation', () => {
@@ -80,6 +80,24 @@ describe('orbital layout', () => {
     expect(initialPanels(1440)).toEqual({ left: true, right: true })
     expect(initialPanels(1000)).toEqual({ left: true, right: false })
     expect(initialPanels(720)).toEqual({ left: false, right: false })
+  })
+
+  it('hiding and showing all controls keeps every panel choice', () => {
+    const ui = useUiStore.getState()
+    ui.togglePanel('left')
+    ui.setSpectrumDetailsOpen(false)
+    const panels = () => {
+      const s = useUiStore.getState()
+      return [s.leftPanelOpen, s.rightPanelOpen, s.spectrumSettingsOpen, s.spectrumDetailsOpen]
+    }
+    const chosen = panels()
+    ui.toggleControls()
+    expect(useUiStore.getState().controlsHidden).toBe(true)
+    expect(useUiStore.getState().announcement).toMatch(/^Controls hidden\. Press C/)
+    expect(panels()).toEqual(chosen)
+    ui.toggleControls()
+    expect(useUiStore.getState()).toMatchObject({ controlsHidden: false, announcement: 'Controls shown.' })
+    expect(panels()).toEqual(chosen)
   })
 })
 
