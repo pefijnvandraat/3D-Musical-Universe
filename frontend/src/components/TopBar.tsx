@@ -11,7 +11,7 @@ import { CollapseIcon, ExpandIcon, HelpIcon, MicIcon, SparkIcon, UploadIcon } fr
 const VIEW_OPTIONS: { id: ViewMode; name: string; description: string }[] = [
   { id: 'universe', name: 'Universe', description: 'Each instrument as its own animated shape around a central star' },
   { id: 'soundstage', name: 'Soundstage', description: 'Each instrument placed by stereo position, frequency and estimated depth' },
-  { id: 'spectrum', name: 'Spectrum', description: '3D waves by instrument, with the frequency spectrum and the waveform over time' },
+  { id: 'spectrum', name: 'Spectrum', description: 'A waterfall of the frequency spectrum over time, coloured by the loudest part' },
 ]
 
 export function useFilePicker(): { open: () => void; input: ReactElement } {

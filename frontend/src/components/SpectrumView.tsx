@@ -13,10 +13,20 @@ import {
   spectrumTopHz,
   type SpectrumChannels,
 } from '../audio/analysis/spectrum'
-import { spectrumGroup, SpectrumSignal, WAVE_MS } from '../audio/analysis/spectrumSignal'
+import {
+  HISTORY_COLUMNS,
+  HISTORY_DEFAULT_SECONDS,
+  HISTORY_MAX_SECONDS,
+  HISTORY_MIN_SECONDS,
+  SLICE_SECONDS,
+  SpectrumHistory,
+  waterfallPlan,
+  type WaterfallColour,
+} from '../audio/analysis/spectrumHistory'
+import { spectrumGroup, SpectrumSignal } from '../audio/analysis/spectrumSignal'
 import { paletteFor } from '../instruments/palettes'
 import { driveAnalysis } from '../scenes/analysisDriver'
-import { markerInk, SpectrumScene } from '../scenes/spectrumScene'
+import { HEAT_GRADIENT, HIDDEN_GREY, QUIET_DB, SpectrumScene, type WaterfallLayer, type WaterfallStyle } from '../scenes/spectrumScene'
 import { useLiveStore } from '../state/liveStore'
 import { usePlayerStore } from '../state/playerStore'
 import { useSettingsStore } from '../state/settingsStore'
@@ -39,6 +49,13 @@ interface Readout {
   inspectRight: number | null
   total: number
   bands: number[]
+  /** Part that is loudest at the inspected frequency, when the source has separate parts. */
+  /** Id of the loudest part at the inspected frequency. */
+  owner: string | null
+  /** Id of the loudest part in each octave band. */
+  bandOwners: (string | null)[]
+  /** Live AI: seconds the parts (and the time axis) run behind the input. */
+  delay: number | null
   running: boolean
 }
 
@@ -136,31 +153,84 @@ function drawFlat(
   ctx.fill()
 }
 
+const STYLES: { id: WaterfallStyle; label: string }[] = [
+  { id: 'lines', label: 'Lines' },
+  { id: 'mountain', label: 'Mountain landscape' },
+  { id: 'sonogram', label: 'Sonogram (top view)' },
+]
+
+const COLOURS: { id: WaterfallColour; label: string }[] = [
+  { id: 'loudest', label: 'Loudest part' },
+  { id: 'parts', label: 'Each part, see-through' },
+  { id: 'level', label: 'Level (heat map)' },
+]
+
+/** A part's name; hidden parts are grey in the picture, so the name says so. */
+function partName(layer: WaterfallLayer): string {
+  return layer.visible ? layer.label : `${layer.label} (hidden)`
+}
+
+/** Id of the part with the highest level, or null when every part is silent. */
+function loudest<T extends { id: string }>(items: T[], level: (item: T) => number): string | null {
+  let best: T | null = null
+  let max = SPECTRUM_FLOOR_DB + 0.5
+  for (const item of items) {
+    const db = level(item)
+    if (db > max) {
+      max = db
+      best = item
+    }
+  }
+  return best?.id ?? null
+}
+
 export function SpectrumView() {
   const stems = useStemsStore((s) => s.stems)
   const track = usePlayerStore((s) => s.track)
   const status = usePlayerStore((s) => s.status)
   const assignments = useLiveStore((s) => s.appliedAssignments)
   const theme = useSettingsStore((s) => s.theme)
-  const labels = useSettingsStore((s) => s.showLabels)
   const glow = useSettingsStore((s) => s.bloomIntensity)
   const reset = useUiStore((s) => s.cameraResetToken)
   const focus = useUiStore((s) => s.focusToken)
   const [flat, setFlat] = useState(false)
+  const [style, setStyle] = useState<WaterfallStyle>('lines')
+  const [colour, setColour] = useState<WaterfallColour>('loudest')
+  const [seconds, setSeconds] = useState(HISTORY_DEFAULT_SECONDS)
   const scene = useRef<SpectrumScene | null>(null)
   // Only a new track/rig or a Studio remap replaces taps. Preserve paused frames on mute and solo.
   const signals = useMemo(() => track
     ? audioEngine.spectrumSources().map((s) => new SpectrumSignal(s, audioEngine.context.sampleRate))
     : [], [track, assignments])
+  const history = useMemo(() => new SpectrumHistory(signals.length), [signals])
   const [sourceId, setSourceId] = useState('')
   const { mix, selected, parts } = spectrumGroup(signals, sourceId)
   const source = selected?.source
-  const layers = parts.map((signal, i) => {
+  const layers: WaterfallLayer[] = parts.map((signal) => {
     const stem = stems.find((s) => s.id === signal.source.id)
-    const color = paletteFor(theme, stem?.kind ?? 'mix').primary
-    return { signal, number: i + 1, color, ink: markerInk(color), visible: stem?.visible ?? true }
+    return {
+      index: signals.indexOf(signal),
+      id: signal.source.id,
+      label: signal.source.id === 'live' ? 'Live mix' : signal.source.label,
+      color: paletteFor(theme, stem?.kind ?? 'mix').primary,
+      visible: stem?.visible ?? true,
+    }
   })
+  // Two or more genuine parts. A full mix on its own is never split into invented instruments.
+  const genuine = layers.length >= 2
   const combined = selected === mix
+  const split = genuine && combined
+  const plan = mix && selected
+    ? waterfallPlan(
+      colour,
+      genuine ? layers : [],
+      { id: selected.source.id, label: layers.find((l) => l.id === selected.source.id)?.label ?? selected.source.label },
+      genuine
+        ? { id: mix.source.id, label: mix.source.label, color: paletteFor(theme, 'mix').primary }
+        : { id: mix.source.id, label: layers[0]?.label ?? mix.source.label, color: layers[0]?.color ?? paletteFor(theme, 'mix').primary },
+    )
+    : null
+  const heightIndex = plan?.kind === 'loudest' || plan?.kind === 'parts' ? signals.indexOf(mix) : signals.indexOf(selected)
   const lastFocus = useRef(focus)
   useEffect(() => {
     if (focus !== lastFocus.current) setSourceId(useStemsStore.getState().selectedId ?? '')
@@ -178,13 +248,13 @@ export function SpectrumView() {
   const topHz = spectrumTopHz(sampleRate)
   const inspectHz = positionToFreq(inspectStep / SLIDER_STEPS, SPECTRUM_MIN_HZ, topHz)
   const effectiveChannels: SpectrumChannels = stereo ? channels : 'combined'
-  const display = { channels: effectiveChannels, hold, inspectHz, mix, selected, layers, labels, glow }
+  const display = { channels: effectiveChannels, hold, inspectHz, mix, selected, layers, split, plan, heightIndex, style, colour, seconds, glow }
   const options = useRef(display)
   options.current = display
-  const live = useRef({ frames: 0, drawMs: 0 })
+  const live = useRef({ frames: 0, drawMs: 0, sceneMs: 0 })
 
   useEffect(() => {
-    scene.current?.controls.reset()
+    scene.current?.resetView()
   }, [reset])
 
   useEffect(() => {
@@ -192,7 +262,7 @@ export function SpectrumView() {
     const wrap = wrapRef.current
     const ctx = canvas?.getContext('2d', { alpha: false }) ?? null
     if (!canvas || !wrap || !ctx) return
-    const chart = flat ? null : new SpectrumScene(canvas)
+    const chart = flat ? null : new SpectrumScene(canvas, options.current.style)
     scene.current = chart
     const size = { width: 0, height: 0, dpr: 1 }
     const resize = () => {
@@ -208,17 +278,25 @@ export function SpectrumView() {
     observer.observe(wrap)
     const cols = { combined: new Float32Array(4096), left: new Float32Array(4096), right: new Float32Array(4096), hold: new Float32Array(4096) }
     const bands = new Float32Array(OCTAVE_BANDS_HZ.length)
+    const partBands = signals.map(() => new Float32Array(OCTAVE_BANDS_HZ.length))
+    const write = (i: number, out: Float32Array) => {
+      const fft = signals[i].fft
+      fft.columns(fft.db, HISTORY_COLUMNS, out, SPECTRUM_MIN_HZ, fft.topHz)
+    }
     const state = live.current
     state.frames = 0
     state.drawMs = 0
+    state.sceneMs = 0
     let last = performance.now()
     let lastReadout = 0
     let lastSignal: SpectrumSignal | undefined
+    let lastKey = ''
     let fpsStart = last
     let fpsFrames = 0
     let raf = 0
     const frame = (now: number) => {
-      const dt = Math.min(Math.max((now - last) / 1000, 0), 0.5)
+      const frameMs = now - last
+      const dt = Math.min(Math.max(frameMs / 1000, 0), 0.5)
       last = now
       driveAnalysis(dt)
       const engineState = audioEngine.getState()
@@ -229,15 +307,45 @@ export function SpectrumView() {
       if (running) {
         for (const signal of signals) signal.update(dt)
       }
-      ctx.setTransform(size.dpr, 0, 0, size.dpr, 0, 0)
-      if (chart && o.mix && o.selected) {
-        chart.controls.rotateSpeed = 0.55 * Math.max(0.1, useSettingsStore.getState().cameraSpeed)
-        chart.draw(ctx, size.width, size.height, o.mix, o.selected, o.layers, o)
-      } else {
-        drawFlat(ctx, size.width, size.height, spectrum, cols, o, spectrum?.topHz ?? 22000)
+      // Slices follow the audio clock, in both 3D and Flat, so switching keeps the history.
+      history.advance(audioEngine.getCurrentTime(), running, audioEngine.seekCount, write)
+      // While paused or stopped the picture only changes with the view, the options or the size.
+      if (chart) chart.controls.rotateSpeed = 0.55 * Math.max(0.1, useSettingsStore.getState().cameraSpeed)
+      const pose = chart?.pose
+      const key = running
+        ? ''
+        : [
+          size.width, size.height, size.dpr, history.newest, history.clears, o.style, o.colour, o.seconds, o.channels, o.hold,
+          o.inspectHz, o.glow, o.heightIndex, o.selected?.source.id, o.plan?.kind, o.plan?.kind === 'single' ? o.plan.color : '',
+          o.layers.map((l) => `${l.color}${l.visible ? 1 : 0}`).join(), pose?.azimuth, pose?.polar, pose?.zoom,
+        ].join('|')
+      const changed = running || key !== lastKey
+      lastKey = key
+      if (changed) {
+        const t1 = performance.now()
+        ctx.setTransform(size.dpr, 0, 0, size.dpr, 0, 0)
+        if (chart && o.selected && o.plan) {
+          chart.draw(ctx, size.width, size.height, {
+            history,
+            plan: o.plan,
+            heightIndex: o.heightIndex,
+            selected: o.selected.fft,
+            style: o.style,
+            seconds: o.seconds,
+            channels: o.channels,
+            hold: o.hold,
+            inspectHz: o.inspectHz,
+            glow: o.glow,
+          })
+        } else {
+          drawFlat(ctx, size.width, size.height, spectrum, cols, o, spectrum?.topHz ?? 22000)
+        }
+        const t2 = performance.now()
+        state.drawMs = state.drawMs * 0.9 + (t2 - t0) * 0.1
+        state.sceneMs = state.sceneMs * 0.9 + (t2 - t1) * 0.1
+        chart?.adapt(state.sceneMs, frameMs)
+        state.frames++
       }
-      state.drawMs = state.drawMs * 0.9 + (performance.now() - t0) * 0.1
-      state.frames++
       fpsFrames++
       if (now - fpsStart >= 1000) {
         useUiStore.getState().setFps(1000 * fpsFrames / (now - fpsStart))
@@ -248,14 +356,22 @@ export function SpectrumView() {
         lastSignal = o.selected
         lastReadout = now
         spectrum.bandLevels(OCTAVE_BANDS_HZ, bands)
+        const owners = o.split ? o.layers : []
+        for (const l of owners) signals[l.index].fft.bandLevels(OCTAVE_BANDS_HZ, partBands[l.index])
+        const liveInput = engineState === 'live' ? audioEngine.debugInfo().liveInput : null
+        const inspectDb = spectrum.levelAt(o.inspectHz)
         setReadout({
           peak: o.selected.peak,
           inspectHz: o.inspectHz,
-          inspectDb: spectrum.levelAt(o.inspectHz),
+          inspectDb,
           inspectLeft: spectrum.rightDb ? spectrum.levelAt(o.inspectHz, 'left') : null,
           inspectRight: spectrum.rightDb ? spectrum.levelAt(o.inspectHz, 'right') : null,
           total: spectrum.totalLevel(),
           bands: Array.from(bands),
+          // As in the picture: where the full mix is too quiet (for example parts that cancel), no part leads.
+          owner: o.split && inspectDb >= QUIET_DB ? loudest(owners, (l) => signals[l.index].fft.levelAt(o.inspectHz)) : null,
+          bandOwners: o.split ? OCTAVE_BANDS_HZ.map((_, b) => (bands[b] >= QUIET_DB ? loudest(owners, (l) => partBands[l.index][b]) : null)) : [],
+          delay: liveInput?.mode === 'ai' && typeof liveInput.delaySeconds === 'number' ? liveInput.delaySeconds : null,
           running,
         })
       }
@@ -269,48 +385,80 @@ export function SpectrumView() {
       scene.current = null
       setReadout(null)
     }
-  }, [signals, flat])
+  }, [signals, history, flat])
 
   useEffect(
     () =>
       registerProbe('spectrum', () => {
         const s = live.current
-        const { selected, mix, layers } = options.current
+        const o = options.current
+        const { selected, mix, layers } = o
         const sp = selected?.fft
         const round = (v: number) => Math.round(v * 100) / 100
+        const newest = history.newest
         return {
           sourceId: selected?.source.id ?? null,
           sources: signals.map(({ source: x }) => ({ id: x.id, label: x.label, channels: x.tap.channels })),
           mixId: mix?.source.id ?? null,
-          amplitude: mix?.amplitude ?? 0,
-          layers: layers.map(({ signal, color, visible }) => ({
-            id: signal.source.id, color, visible, peak: signal.peak, amplitude: signal.amplitude,
+          layers: layers.map(({ id, label, color, visible, index }) => ({
+            id, label, color, visible, peak: signals[index].peak, total: round(signals[index].fft.totalLevel()),
           })),
           camera: scene.current?.pose ?? null,
-          channels: options.current.channels,
+          history: {
+            slices: history.size,
+            sliceSeconds: SLICE_SECONDS,
+            newest: newest === null ? null : round(newest * SLICE_SECONDS),
+            clears: history.clears,
+          },
+          waterfall: scene.current?.stats
+            ? { ...scene.current.stats, plan: o.plan?.kind ?? null, colour: o.colour, seconds: o.seconds }
+            : null,
+          channels: o.channels,
           frames: s.frames,
           drawMs: round(s.drawMs),
+          sceneMs: round(s.sceneMs),
           sampleRate: sp?.sampleRate ?? null,
           topHz: sp?.topHz ?? null,
           binHz: sp ? round(sp.binHz) : null,
           peak: sp?.peak() ?? null,
           total: sp ? round(sp.totalLevel()) : null,
-          left: sp ? round(sp.levelAt(options.current.inspectHz, 'left')) : null,
-          right: sp?.rightDb ? round(sp.levelAt(options.current.inspectHz, 'right')) : null,
-          inspectHz: round(options.current.inspectHz),
-          inspectDb: sp ? round(sp.levelAt(options.current.inspectHz)) : null,
+          left: sp ? round(sp.levelAt(o.inspectHz, 'left')) : null,
+          right: sp?.rightDb ? round(sp.levelAt(o.inspectHz, 'right')) : null,
+          inspectHz: round(o.inspectHz),
+          inspectDb: sp ? round(sp.levelAt(o.inspectHz)) : null,
           bands: sp ? Array.from(sp.bandLevels(), round) : [],
         }
       }),
-    [signals],
+    [signals, history],
   )
 
   const silent = !readout || readout.total <= SPECTRUM_FLOOR_DB + 0.5
   const peakText = readout?.peak && !silent ? `${formatFrequency(readout.peak.hz)} at ${formatLevel(readout.peak.db)}` : 'no signal'
   const paused = track !== null && status !== 'playing' && status !== 'live'
+  const styleLabel = STYLES.find((s) => s.id === style)?.label ?? style
+  const shown = layers.filter((l) => l.visible).map((l) => l.label).join(', ') || 'all hidden'
+  const colourText = !plan
+    ? ''
+    : plan.kind === 'loudest'
+      ? `Colour shows the loudest part at each frequency and moment: ${shown}`
+      : plan.kind === 'parts'
+        ? `One see-through waterfall per part: ${shown}`
+        : plan.kind === 'single'
+          ? genuine
+            ? `${plan.label} alone`
+            : `${plan.label} only. This source has no separate parts`
+          : `Colour shows the level of ${plan.label}, from dark (quiet) to bright (loud)`
+  const ownerLayer = layers.find((l) => l.id === readout?.owner)
+  const ownerName = ownerLayer ? partName(ownerLayer) : null
+  const ownerText = ownerName ? `Loudest part at ${formatFrequency(readout!.inspectHz)}: ${ownerName}. ` : ''
   const description = source
-    ? `${flat ? '' : `3D waveforms: ${layers.filter((l) => l.visible).map((l) => l.signal.source.label).join(', ') || 'hidden'}. Time panel: ${mix.source.label}, last ${WAVE_MS} milliseconds. `}Frequency spectrum of ${source.label}. Loudest: ${peakText}. Total level: ${readout ? formatLevel(readout.total) : 'not measured yet'}.`
+    ? `${flat ? '' : `Waterfall, ${styleLabel}, last ${seconds} seconds, newest at the front. ${colourText}. `}Frequency spectrum of ${source.label}. Loudest: ${peakText}. ${ownerText}Total level: ${readout ? formatLevel(readout.total) : 'not measured yet'}.`
     : 'Frequency spectrum. Nothing is loaded.'
+  const timeNote = source?.id === 'input-now'
+    ? 'Time follows the live input as it arrives.'
+    : readout?.delay != null
+      ? `Time follows the separated parts, ${readout.delay.toFixed(1)} s behind the live input.`
+      : `Time: newest at the front, one slice per ${SLICE_SECONDS * 1000} ms of ${track?.source === 'live' ? 'input' : 'playback'}.`
 
   const onPointer = (e: PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect()
@@ -355,7 +503,50 @@ export function SpectrumView() {
             </select>
           </label>
         )}
-        {!flat && <button type="button" className="btn ml-auto px-2 py-1 text-xs" onClick={() => scene.current?.controls.reset()}>Reset view</button>}
+        {!flat && source && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/75" data-testid="spectrum-waterfall-controls">
+          <label className="flex items-center gap-2">
+            Style
+            <select
+              className="rounded-md border border-white/15 bg-black/40 px-2 py-1 text-xs text-white"
+              value={style}
+              onChange={(e) => setStyle(e.target.value as WaterfallStyle)}
+              data-testid="spectrum-style"
+            >
+              {STYLES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+            </select>
+          </label>
+          <label className="flex items-center gap-2">
+            Colour
+            <select
+              className="rounded-md border border-white/15 bg-black/40 px-2 py-1 text-xs text-white"
+              value={colour}
+              aria-describedby={`${id}-colour-note`}
+              onChange={(e) => setColour(e.target.value as WaterfallColour)}
+              data-testid="spectrum-colour"
+            >
+              {COLOURS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+            </select>
+          </label>
+          <label className="flex min-w-[10rem] items-center gap-2">
+            <span className="whitespace-nowrap">History</span>
+            <input
+              id={`${id}-history`}
+              type="range"
+              className="w-24 min-w-0 flex-1"
+              min={HISTORY_MIN_SECONDS}
+              max={HISTORY_MAX_SECONDS}
+              step={1}
+              value={seconds}
+              aria-valuetext={`${seconds} seconds`}
+              onChange={(e) => setSeconds(Number(e.target.value))}
+              data-testid="spectrum-history"
+            />
+            <output htmlFor={`${id}-history`} className="w-8 tabular-nums text-white/85">{seconds} s</output>
+          </label>
+          </div>
+        )}
+        {!flat && <button type="button" className="btn ml-auto px-2 py-1 text-xs" onClick={() => scene.current?.resetView()}>Reset view</button>}
       </div>
 
       <div ref={wrapRef} className="relative min-h-[245px] flex-1">
@@ -377,7 +568,7 @@ export function SpectrumView() {
               case '+':
               case '=': controls.dollyIn(0.9); break
               case '-': controls.dollyOut(0.9); break
-              case 'Home': controls.reset(); break
+              case 'Home': scene.current?.resetView(); break
               default: return
             }
             e.preventDefault()
@@ -403,26 +594,44 @@ export function SpectrumView() {
       {source && (
         <>
           {!flat && (
-            <div role="group" aria-label="Inspect a waveform" className="flex max-h-20 flex-wrap gap-1 overflow-y-auto" data-testid="spectrum-layers">
-              {layers.map(({ signal, color, ink, number, visible }) => (
-                <button
-                  type="button"
-                  key={signal.source.id}
-                  aria-pressed={selected === signal}
-                  disabled={signals.length === 1}
-                  className="flex max-w-full items-center gap-1.5 rounded-full border border-white/10 bg-white/[.03] px-2 py-1 text-xs hover:bg-white/10 aria-pressed:border-white/60"
-                  onClick={() => setSourceId(selected === signal ? '' : signal.source.id)}
-                >
-                  <span className="grid h-4 min-w-4 place-items-center rounded-full text-[10px] font-bold" style={{ background: color, color: ink }}>{number}</span>
-                  <span className="truncate">{signal.source.id === 'live' ? 'Live mix' : signal.source.label}</span>
-                  {!visible && <span className="text-white/65">hidden</span>}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <div role="group" aria-label="Show one part" className="flex max-h-20 flex-wrap gap-1 overflow-y-auto" data-testid="spectrum-layers">
+                {layers.map((layer) => (
+                  <button
+                    type="button"
+                    key={layer.id}
+                    aria-pressed={selected.source.id === layer.id}
+                    disabled={!genuine}
+                    className="flex max-w-full items-center gap-1.5 rounded-full border border-white/10 bg-white/[.03] px-2 py-1 text-xs hover:bg-white/10 aria-pressed:border-white/60"
+                    onClick={() => setSourceId(selected.source.id === layer.id ? '' : layer.id)}
+                  >
+                    <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: layer.color }} aria-hidden="true" />
+                    <span className="truncate">{layer.label}</span>
+                    {!layer.visible && <span className="text-white/65">hidden</span>}
+                  </button>
+                ))}
+              </div>
+              {plan?.kind === 'level' && (
+                <div className="flex items-center gap-1.5 text-[11px] text-white/65" aria-hidden="true" data-testid="spectrum-heat-scale">
+                  <span>−120</span>
+                  <span className="h-2.5 w-28 rounded-full" style={{ background: HEAT_GRADIENT }} />
+                  <span>0 dBFS</span>
+                </div>
+              )}
             </div>
           )}
+          {!flat && plan && (
+            <p id={`${id}-colour-note`} className="text-[11px] text-white/65" data-testid="spectrum-colour-note">
+              {plan.kind === 'loudest' && 'Colour: the part that is loudest at that frequency and moment, brighter when louder. Grey: too quiet to tell, or a hidden part.'}
+              {plan.kind === 'parts' && 'Each part has its own see-through waterfall in its own colour.'}
+              {plan.kind === 'single' && genuine && `${plan.label} alone, in its own colour. Select it again to see all parts.`}
+              {plan.kind === 'single' && !genuine && `${plan.label}: this source has no separate parts, so it has one colour. No instruments are invented. Choose Level for a heat map.`}
+              {plan.kind === 'level' && `Colour: level of ${plan.label}, from dark (−120 dBFS) to bright (0 dBFS).`}
+            </p>
+          )}
           <p id={`${id}-signal-note`} className="text-[11px] text-white/65">
-            {source.note}. {!flat && `Time: ${mix.source.label}, last ${WAVE_MS} ms. Waves scaled for visibility.`}
-            {!flat && !combined && ' Select the part again to see all.'}
+            {source.note}. {!flat && timeNote}
+            {paused && !flat && ' Paused: the waterfall stands still.'}
           </p>
           <div className="flex flex-wrap items-end gap-x-4 gap-y-2 text-xs">
             <fieldset className="flex items-center gap-3" disabled={!stereo}>
@@ -465,6 +674,7 @@ export function SpectrumView() {
                 (left {formatLevel(readout.inspectLeft)}, right {formatLevel(readout.inspectRight)})
               </span>
             )}
+            {split && <span className="text-white/60"> · Loudest part here: {ownerName ?? 'none'}</span>}
             <span className="text-white/60"> · Loudest: {peakText}</span>
             <span className="text-white/60"> · Total: {readout ? formatLevel(readout.total) : 'not measured yet'}</span>
             {paused && <span className="text-white/60"> · Paused: showing the last measurement</span>}
@@ -496,6 +706,23 @@ export function SpectrumView() {
                     return <td key={hz}>{db <= SPECTRUM_FLOOR_DB + 0.5 ? '—' : db.toFixed(1)}</td>
                   })}
                 </tr>
+                {split && (
+                  <tr data-testid="spectrum-band-owners">
+                    <th scope="row" className="whitespace-nowrap text-left font-normal text-white/60">
+                      Loudest part
+                    </th>
+                    {OCTAVE_BANDS_HZ.map((hz, i) => {
+                      const layer = layers.find((l) => l.id === readout?.bandOwners[i])
+                      const name = layer ? partName(layer) : null
+                      return (
+                        <td key={hz} className="max-w-[5rem] truncate" title={name ?? undefined}>
+                          {layer && <span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ background: layer.visible ? layer.color : HIDDEN_GREY }} aria-hidden="true" />}
+                          {name ?? '—'}
+                        </td>
+                      )
+                    })}
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>

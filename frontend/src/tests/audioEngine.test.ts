@@ -192,6 +192,8 @@ describe('AudioEngine synchronisation', () => {
     await engine.play()
     const resumed = ctx.starts.slice(3)
     expect(resumed.every((s) => Math.abs(s.offset - 7) < 1e-9 && s.when === resumed[0].when)).toBe(true)
+    // Pausing and resuming continues the same timeline, so the Spectrum waterfall keeps its history.
+    expect(engine.seekCount).toBe(0)
   })
 
   it('seeking while paused only moves the position', async () => {
@@ -201,10 +203,12 @@ describe('AudioEngine synchronisation', () => {
     engine.seek(20)
     expect(ctx.starts).toHaveLength(3)
     expect(engine.getCurrentTime()).toBe(20)
+    expect(engine.seekCount).toBe(1)
     engine.seek(999)
     expect(engine.getCurrentTime()).toBe(30)
     engine.seek(-3)
     expect(engine.getCurrentTime()).toBe(0)
+    expect(engine.seekCount).toBe(3)
   })
 
   it('restart plays from zero', async () => {
@@ -451,26 +455,6 @@ describe('AudioEngine live input', () => {
 })
 
 describe('Spectrum sources for files', () => {
-  it('keeps both sides of the latest waveform and excludes older peaks from its display scale', () => {
-    const { engine } = setup()
-    const source = engine.spectrumSources()[0]
-    source.tap.left.getFloatTimeDomainData = (out) => {
-      out.fill(0)
-      out[0] = 1
-      out[out.length - 1] = 0.25
-    }
-    source.tap.right!.getFloatTimeDomainData = (out) => {
-      out.fill(0)
-      out[out.length - 1] = -0.25
-    }
-    const signal = new SpectrumSignal(source, 48000)
-    signal.update(0.02)
-    expect(signal.samples).toBe(1536)
-    expect(signal.amplitude).toBe(0.25)
-    expect(signal.left.at(-1)).toBe(0.25)
-    expect(signal.right?.at(-1)).toBe(-0.25)
-  })
-
   it('offers all parts together first and feeds it from every stem before mute', async () => {
     const { ctx, engine } = setup()
     const sources = engine.spectrumSources()

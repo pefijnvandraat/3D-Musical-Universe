@@ -27,7 +27,7 @@ Music Universe 3D turns a song into a living 3D galaxy. You upload a music file.
 - **Change the look while the music plays.** Three presets (Cosmic Symphony, Neon Energy and Harmonic Crystal) and sliders for particle density, animation strength, glow, camera speed, sensitivity, colour theme and scene detail.
 - **Try it without the AI.** The *Demo signals* button plays a generated 32-second test piece with six separate parts. It is meant for checking how each shape responds. It does not replace AI separation of real music.
 - **See where each part sits in the mix.** The *Soundstage* view places every part by its stereo position, its frequency range and an estimated depth. See [Soundstage view](#soundstage-view).
-- **See the sound in 3D.** In *Spectrum*, follow each available instrument or voice as a coloured wave. Select a name to read its level at any frequency, or choose *Flat* for a detailed chart. This works for files, the demo and every live mode. See [Spectrum view](#spectrum-view).
+- **Watch the spectrum flow.** In *Spectrum*, a 3D waterfall shows the last few seconds of the frequency spectrum, newest at the front, coloured by the instrument or voice that is loudest at each frequency. Choose lines, a mountain landscape or a top view, read any frequency, or choose *Flat* for a detailed chart. This works for files, the demo and every live mode. See [Spectrum view](#spectrum-view).
 - **Show a live input in three ways.** *Live Mix* shows a microphone, audio interface, mixing desk or DAW output as one mix. *Live AI* estimates vocals, drums, bass and other on this computer. *Live Studio* maps separate inputs to instruments you name, in the browser or through the local audio bridge. Live input is analysed only: never recorded, sent to another computer or played back. See [Live input](#live-input).
 
 | Separation in progress | Instrument selected | Harmonic Crystal preset |
@@ -84,33 +84,61 @@ The demo song is now rendered in stereo with known placement, so the Soundstage 
 
 ## Spectrum view
 
-Choose **Spectrum** at the top, or press `V` until it is selected. The view opens in **3D**. Switching views, moving the camera and selecting a wave leave playback and live capture running.
+Choose **Spectrum** at the top, or press `V` until it is selected. The view opens in **3D** as a waterfall. Switching views, styles or colours, moving the camera and selecting a part leave playback and live capture running.
 
-![Six named waves in the demo, with a blue frequency panel and a red time panel](docs/images/spectrum-3d.png)
+![The demo as a waterfall: the newest spectrum at the front, older ones further back, coloured by the loudest part](docs/images/spectrum-waterfall.png)
 
-**Follow a sound.** The blue panel shows the whole mix in white, with the available parts in colour. A dot marks each part's strongest frequency. Follow its line to the numbered wave. Close peaks share space, so the waves spread apart for readability while the dots stay at the measured frequencies. The strongest frequency can change as a person sings or an instrument plays. It need not be the note being played.
+**How the waterfall moves.** The newest frequency graph is at the front. Every 50 milliseconds of playback or input, a new graph comes in at the front and the earlier ones move one step back. The oldest drops off at the back. So front to back is time, labelled from *now* to *−5 s*. **History** sets how far back it goes, from 2 to 10 seconds. Left to right is frequency and bottom to top is level, as in the Flat chart below.
 
-**Read the waves.** The red panel shows the last 32 milliseconds of the whole mix. Each numbered wave shows the samples from one part over the same interval. Wave heights adjust separately to make quiet details visible. Use the frequency panel or the numbers below it to compare levels. A file without separation or a Live Mix input gets one wave for the whole signal. Live AI opens with the delayed mix aligned with its parts; *Live input (now)* shows the incoming audio on its own.
+**Which part is it?** By default each point takes the colour of the part that is loudest at that frequency at that moment, using the same colours as the rest of the app. Brighter means louder. Grey means the sum is too quiet to tell, or the part's visual is hidden. The readout under the chart and the octave table name the loudest part in words.
 
-**Explore.** Select a numbered name to highlight it and read its levels. Select it again to return to the mix. The eye in the Instruments panel hides a wave and leaves the sound unchanged. Drag to rotate, right-drag to pan, scroll or pinch to zoom, and use **Reset view** or `R` to return. With the chart focused, use the arrow keys to rotate, `+` and `-` to zoom and `Home` to reset. Pause a song to inspect the last reading. Choose **Flat** for a larger, straight-on frequency chart.
+**Colour** offers three choices:
 
-| Flat: one separated part, left and right | Flat: Live AI | 3D on a narrow screen |
+- *Loudest part* (default), as above.
+- *Each part, see-through*: one waterfall per part, on top of each other, each in its own colour.
+- *Level (heat map)*: colour by level, from dark (−120 dBFS) to bright (0 dBFS), for the signal chosen under **Signal**.
+
+**Style** offers three ways to draw the same history:
+
+- *Lines*: stacked line graphs.
+- *Mountain landscape*: a filled, shaded surface.
+- *Sonogram (top view)*: the whole history as an image seen from above, with brightness for level. Good for spotting rhythm and repeating notes.
+
+| Mountain landscape | Sonogram (top view) |
+|---|---|
+| ![The demo as a shaded mountain landscape](docs/images/spectrum-waterfall-mountain.png) | ![The demo as a sonogram seen from above](docs/images/spectrum-waterfall-sonogram.png) |
+| **Each part, see-through** | **Level (heat map)** |
+| ![One see-through waterfall per part](docs/images/spectrum-waterfall-parts.png) | ![The waterfall coloured by level](docs/images/spectrum-waterfall-level.png) |
+
+**Only real parts.** Parts only appear when the source really has them: a separated song, the demo, Live AI and Live Studio channels. A song without separation and Live Mix are one whole mix: they get one colour and the label *Full mix* or *Live mix*, and no instruments are invented. For Live AI the time axis follows the separated parts, which run a fixed delay behind the input; *Live input (now)* shows the incoming audio as it arrives.
+
+**Time is real time.** New graphs follow the audio clock, not the screen's frame rate, so one step is always 50 ms of sound. When playback pauses, the waterfall stands still. A seek or a restart starts a new history from that point. If the computer is too busy to draw for more than a quarter of a second, that moment stays empty, because there is no measurement for it.
+
+**Explore.** Select a name under the chart to show that part alone, and select it again for all parts. The eye in the Instruments panel hides a part's colour and leaves the sound unchanged. Drag to rotate, scroll or pinch to zoom, and use **Reset view** or `R` to return. With the chart focused, use the arrow keys to rotate, `+` and `-` to zoom and `Home` to reset. Pause a song to look at the last few seconds at leisure. Choose **Flat** for a larger, straight-on chart of the current spectrum.
+
+| Flat: one separated part, left and right | Flat: Live AI | Waterfall on a narrow screen |
 |---|---|---|
-| ![The spectrum of one separated part with separate left and right lines](docs/images/spectrum-stereo.png) | ![The spectrum of a part separated live by the AI](docs/images/spectrum-live-ai.png) | ![The 3D chart and its six labelled buttons at 390 pixels wide](docs/images/spectrum-3d-narrow.png) |
+| ![The spectrum of one separated part with separate left and right lines](docs/images/spectrum-stereo.png) | ![The spectrum of a part separated live by the AI](docs/images/spectrum-live-ai.png) | ![The waterfall and its controls at 390 pixels wide](docs/images/spectrum-waterfall-narrow.png) |
 
-### Reading the frequency panel and Flat chart
+### Reading the waterfall and the Flat chart
 
 - **Left to right** is frequency on a logarithmic scale, from 20 Hz to 22 kHz, or to half the sample rate when that is lower.
 - **Bottom to top** is level in dBFS, from -120 to 0. A full-scale sine wave reads 0 dBFS, so a tone at half the full amplitude reads -6 dBFS.
+- **Front to back** (waterfall only) is time, from now to the History length.
 - **Signal** chooses what is measured: all parts together, or one part. For a song that is each separated part; for the demo each test part; for Live AI the input as it arrives, the whole input lined up with the parts, and each separated part; for Live Studio each instrument you assigned.
-- **Channels**: *Combined* shows the average power of left and right, so sounds in opposite phase on the two sides keep their energy instead of cancelling out. *Left and right* draws both sides as separate lines.
-- **Peak hold** keeps the highest level of each frequency for 1.5 seconds.
-- **Inspect frequency**: a slider, or the pointer over the blue panel or Flat chart, reads the level at one frequency. The readout also names the loudest frequency and the total level. It updates four times a second and is not announced on every change.
-- An **octave-band table** gives the same information as text: the summed power from 31.5 Hz to 16 kHz.
+- **Channels**: *Combined* shows the average power of left and right, so sounds in opposite phase on the two sides keep their energy instead of cancelling out. *Left and right* draws both sides as separate lines on the front graph.
+- **Peak hold** keeps the highest level of each frequency for 1.5 seconds, drawn in white on the front graph.
+- **Inspect frequency**: a slider, or the pointer over the front of the waterfall, its floor or the Flat chart, reads the level at one frequency. The readout also names the loudest part there, the loudest frequency and the total level. It updates four times a second and is not announced on every change.
+- An **octave-band table** gives the same information as text: the summed power from 31.5 Hz to 16 kHz and, for sources with parts, the loudest part in each band.
 
-How it is measured: the Web Audio analysers that already feed the Soundstage give an 8192-point FFT with a Blackman window, which is about 5.4 Hz per bin at 44.1 kHz. The view adds the calibration (so a sine reads its true level), averages power, never decibels, and smooths over 0.12 seconds. The reading of the loudest frequency sums the whole main lobe of the window, so a tone between two bins still reads its full level. The measurement is taken before mute, solo and the volume slider, so it shows the signal itself and never changes what you hear.
+How it is measured: the Web Audio analysers that already feed the Soundstage give an 8192-point FFT with a Blackman window, which is about 5.4 Hz per bin at 44.1 kHz. The view adds the calibration (so a sine reads its true level), averages power, never decibels, and smooths over 0.12 seconds. The reading of the loudest frequency sums the whole main lobe of the window, so a tone between two bins still reads its full level. Each waterfall step stores 192 frequency columns per signal, keeping the highest level within each column so short peaks are not lost. The loudest part is chosen per column by comparing each part's own measured level; where the sum is below -100 dBFS, for example where parts cancel, no part is named. The measurement is taken before mute, solo and the volume slider, so it shows the signal itself and never changes what you hear.
 
-Checked in the browser tests with exactly known test files: a 1 kHz tone at -6 dBFS reads 1 kHz at -6.0 dBFS (within 0.5 dB), also with the volume at zero; a 500 Hz tone at -6 dBFS left and -18 dBFS right reads those levels per side and -8.75 dBFS combined; a 2 kHz tone with the right side inverted reads -6 dBFS instead of silence; digital silence reads *no signal*.
+Checked in the browser tests with exactly known test files:
+
+- A 1 kHz tone at -6 dBFS reads 1 kHz at -6.0 dBFS (within 0.5 dB), also with the volume at zero, and the newest waterfall graph reads the same level.
+- A 500 Hz tone at -6 dBFS left and -18 dBFS right reads those levels per side and -8.75 dBFS combined. A 2 kHz tone with the right side inverted reads -6 dBFS instead of silence. Digital silence reads *no signal*.
+- Two separated parts that cancel at 440 Hz leave the sum silent there, and no part is named. A 2 kHz tone that only the piano part plays is named *piano*, and a 6 kHz tone that only the voice part plays is named *voice*, in the readout, the octave table and the chart's text description.
+- New graphs arrive at one per 50 ms of playback, the waterfall stops (and is not redrawn) while paused, and a seek or restart starts a new history.
 
 ## Live input
 
@@ -397,7 +425,7 @@ What the tests check:
 | Live AI service: message formats, choice of separation rate, contiguous output, bounded queues and skipping when too slow, one session at a time, no start during a song separation, local-only connections, and real Open-Unmix HQ inference | `backend\tests\test_live.py` |
 | Live AI in the browser: parts play a fixed delay behind the input and in the same frame as each other, the AI failing falls back to Live Mix without a new permission request, a missing model never asks for the microphone, stopping closes the connection and releases the input | `frontend\src\tests\liveModes.test.ts`, `frontend\src\tests\audioEngine.test.ts`, `frontend\e2e\livemodes.spec.ts` |
 | Live Studio: 32-channel mapping rules, four distinct browser tones, remapping and restart, an 8-channel bridge interface with channel names and a stereo pair, a silent channel, a device that disappears, switching between modes, files and the demo | `frontend\src\tests\liveModes.test.ts`, `frontend\e2e\livemodes.spec.ts`, `backend\tests\test_live.py` |
-| Spectrum: calibration, stereo, octave bands, 32 ms snapshots and Live AI timing; in the browser known tones, silence, cancelling parts, labelled waves, camera, keyboard, 3D/Flat switching, demo, live inputs and narrow windows | `frontend\src\tests\spectrum.test.ts`, `frontend\src\tests\audioEngine.test.ts`, `frontend\e2e\spectrum.spec.ts`, `frontend\e2e\livemodes.spec.ts` |
+| Spectrum: calibration, stereo, octave bands, the waterfall history (fixed 50 ms steps, pause, seek, gaps, 10 s cap), honest part colouring and Live AI timing; in the browser known tones, silence, cancelling parts, loudest-part naming, styles and colours, camera, keyboard, 3D/Flat switching, demo, live inputs and narrow windows | `frontend\src\tests\spectrum.test.ts`, `frontend\src\tests\audioEngine.test.ts`, `frontend\e2e\spectrum.spec.ts`, `frontend\e2e\livemodes.spec.ts` |
 | Permissions-Policy header on pages and API responses | `backend\tests\test_api.py` |
 | Memory and GPU resources are released when changing songs | `frontend\src\tests\audioEngine.test.ts`, `frontend\e2e\app.spec.ts` |
 | Real song from upload to playback | `frontend\e2e\separation.spec.ts` |
@@ -492,6 +520,22 @@ Measured with a real song split into five parts, on the same machine, with the W
 - The Soundstage reads three detailed spectra (left, right and the difference) for every part. To keep frames short, the parts take turns: each frame spends about 3 ms on these reads, or up to 15% of the frame time on slow devices. Each part's position is updated up to 30 times per second, and the smoothing uses the real time since that part's last update, so taking turns does not change the result. Before this change the reads took about 18 ms per frame.
 - Most of the remaining gap comes from drawing the glowing shapes in software. Hiding them takes the Soundstage to 55 to 58 fps on this machine. Tests showed that the cost does not depend on the number of shapes, their size, the per-frame data upload or shader rebuilding, so it appears to be specific to the software renderer. Frame rates on a real graphics card were **not measured**.
 - Chrome's default test renderer (SwiftShader) is slower: about 4 fps in the Universe view and 5 fps in the Soundstage, with a median of 10 to 12 ms of app work per frame in both views.
+
+### Spectrum view
+
+Measured with the demo (six parts) playing, on the same machine without a GPU, for 8 seconds per style, with a 5-second history. Each cell gives the frame rate and, in brackets, the time spent drawing the chart in each frame.
+
+| Style | Loudest part, 1440 × 960 | Loudest part, 390 × 844 | Each part see-through, 1440 × 960 | Level (heat map), 1440 × 960 | Windows software renderer, 1440 × 960 |
+|---|---|---|---|---|---|
+| Lines | 41 fps (5.9 ms) | 28 fps (7.0 ms) | 34 fps (10.9 ms) | 37 fps (4.6 ms) | 20 fps (4.9 ms) |
+| Mountain landscape | 35 fps (8.3 ms) | 21 fps (9.5 ms, detail lowered 2 steps) | 28 fps (8.1 ms) | 32 fps (7.9 ms) | 21 fps (7.3 ms) |
+| Sonogram | 33 fps (8.2 ms) | 25 fps (11.4 ms) | 28 fps (11.8 ms, detail lowered 2 steps) | 35 fps (3.2 ms) | 21 fps (5.6 ms) |
+| Flat | 41 fps (1.3 ms) | 35 fps (0.3 ms) | 32 fps (1.3 ms) | 37 fps (2.0 ms) | 19 fps (0.9 ms) |
+
+- The first four columns use Chrome's SwiftShader renderer, the last one the Windows built-in software renderer (Microsoft Basic Render Driver). Frame rates on a real graphics card were **not measured**.
+- Most of the app's work per frame is reading the analysers of all parts and the mix, which the Flat chart needs as well. With SwiftShader at 1440 × 960 the total work per frame was 19 to 33 ms, including the drawing time shown in brackets.
+- The waterfall adapts its detail. When drawing takes more than 12 ms, or frames take more than 50 ms, for more than 20 frames, it draws fewer frequency points and fewer graphs, in up to three steps. After about 6 seconds of fast frames it goes back up one step. The history itself always keeps one graph per 50 ms.
+- With the Windows software renderer, every view, the Flat chart and the Universe included, had pauses of 0.2 to 4.6 seconds in which the browser drew nothing. These pauses come from the renderer on this machine. Because time follows the audio clock, such a pause shows as an empty band in the waterfall, and the time axis stays correct.
 
 ### Live input
 

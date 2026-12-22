@@ -10,6 +10,7 @@ import {
   positionToFreq,
   spectrumTopHz,
 } from '../audio/analysis/spectrum'
+import { HISTORY_MAX_SECONDS, SLICE_SECONDS, SpectrumHistory, waterfallPlan } from '../audio/analysis/spectrumHistory'
 
 const SR = 44100
 const FFT = 8192
@@ -150,5 +151,104 @@ describe('spectrum axis', () => {
     expect(Array.from(cols).every(Number.isFinite)).toBe(true)
     const x = Math.round(freqToPosition(1000, 20, spec.topHz) * 400)
     expect(Math.max(...cols.slice(x - 2, x + 3))).toBeGreaterThan(-8)
+  })
+})
+
+describe('waterfall history', () => {
+  /** Runs `seconds` of playback at a fixed frame rate; each slice records the audio time of the frame that wrote it. */
+  function play(history: SpectrumHistory, from: number, seconds: number, fps: number, marker = 0) {
+    for (let t = from; t <= from + seconds + 1e-9; t += 1 / fps) history.advance(t, true, marker, (_, out) => out.fill(t))
+  }
+
+  it('adds one slice per 50 ms of audio time, whatever the frame rate', () => {
+    const fast = new SpectrumHistory(1, 4)
+    const slow = new SpectrumHistory(1, 4)
+    play(fast, 0, 2, 60)
+    play(slow, 0, 2, 12)
+    expect(SLICE_SECONDS).toBe(0.05)
+    expect(fast.newest).toBe(40)
+    expect(slow.newest).toBe(40)
+    expect(fast.size).toBe(41)
+    expect(slow.size).toBe(41)
+    // A 12 fps frame fills the slots since the previous one with its own reading: never older, at most one frame later.
+    for (let k = 0; k <= 40; k++) {
+      const written = slow.slice(k, 0)[0]
+      expect(written).toBeGreaterThanOrEqual(k * SLICE_SECONDS - 1e-9)
+      expect(written).toBeLessThan(k * SLICE_SECONDS + 1 / 12 + 1e-9)
+    }
+  })
+
+  it('stands still while paused, and starts again after a seek, a restart or a jump back', () => {
+    const history = new SpectrumHistory(1, 4)
+    play(history, 0, 1, 60)
+    const size = history.size
+    for (let i = 0; i < 30; i++) expect(history.advance(1, false, 0, () => {})).toBe('none')
+    expect(history.size).toBe(size)
+    expect(history.newest).toBe(20)
+    // The paused position can settle a little away from the last drawn frame; that is not a seek.
+    expect(history.advance(1.03, false, 0, () => {})).toBe('none')
+    expect(history.advance(1.01, false, 0, () => {})).toBe('none')
+    expect(history.size).toBe(size)
+    // Resuming continues the same timeline.
+    play(history, 1.01, 0.5, 60)
+    expect(history.size).toBe(31)
+    // A seek (the engine's seek counter changes) clears it, also while paused.
+    expect(history.advance(8, false, 1, () => {})).toBe('cleared')
+    expect(history.size).toBe(0)
+    play(history, 8, 1, 60, 1)
+    expect(history.newest).toBe(180)
+    expect(history.has(159)).toBe(false)
+    // Time going back without a seek (play after the end) also starts a new history.
+    expect(history.advance(0, true, 1, (_, out) => out.fill(0))).toBe('cleared')
+    expect(history.size).toBe(1)
+    expect(history.clears).toBe(2)
+  })
+
+  it('leaves gaps longer than 0.25 s empty instead of repeating one reading', () => {
+    const history = new SpectrumHistory(1, 4)
+    history.advance(0, true, 0, (_, out) => out.fill(0))
+    history.advance(1, true, 0, (_, out) => out.fill(1))
+    expect(history.has(0)).toBe(true)
+    expect(Array.from({ length: 14 }, (_, i) => history.has(i + 1))).toEqual(new Array(14).fill(false))
+    expect([15, 16, 17, 18, 19, 20].every((k) => history.has(k) && history.slice(k, 0)[0] === 1)).toBe(true)
+  })
+
+  it('keeps at most 10 seconds, and keeps short peaks when slices and columns are combined', () => {
+    const history = new SpectrumHistory(2, 6)
+    play(history, 0, 12, 20)
+    expect(history.size).toBe(HISTORY_MAX_SECONDS / SLICE_SECONDS + 1)
+    expect(history.has(240 - 201)).toBe(false)
+    const peaks = new SpectrumHistory(2, 6)
+    const rows = [
+      [-90, -90, -10, -90, -90, -90],
+      [-90, -90, -90, -90, -90, -30],
+    ]
+    rows.forEach((row, k) => peaks.advance(k * SLICE_SECONDS, true, 0, (s, out) => out.set(s === 0 ? row : row.map((v) => v - 50))))
+    const out = new Float32Array(3)
+    expect(peaks.combine(0, 1, 0, out, 3)).toBe(true)
+    expect(Array.from(out)).toEqual([-90, -10, -30])
+    expect(peaks.combine(0, 1, 1, out, 3)).toBe(true)
+    expect(Array.from(out)).toEqual([-140, -60, -80])
+    expect(peaks.combine(5, 9, 0, out, 3)).toBe(false)
+  })
+
+  it('shows parts only when a source really has them', () => {
+    const parts = [
+      { id: 'vocals', label: 'Vocals', color: '#22d3ee', visible: true },
+      { id: 'bass', label: 'Bass', color: '#2563eb', visible: true },
+    ]
+    const all = { id: 'all', label: 'All parts together' }
+    const mix = { ...all, color: '#e0f2fe' }
+    expect(waterfallPlan('loudest', parts, all, mix)).toEqual({ kind: 'loudest', parts })
+    expect(waterfallPlan('parts', parts, all, mix)).toEqual({ kind: 'parts', parts })
+    expect(waterfallPlan('level', parts, all, mix)).toEqual({ kind: 'level', label: 'All parts together' })
+    expect(waterfallPlan('loudest', parts, { id: 'bass', label: 'Bass' }, mix)).toEqual({ kind: 'single', color: '#2563eb', label: 'Bass' })
+    // Live Mix, a song without separation, or Live AI's undelayed input: one full mix, never invented instruments.
+    const live = { id: 'live', label: 'Live mix', color: '#e0f2fe' }
+    for (const colour of ['loudest', 'parts'] as const) {
+      expect(waterfallPlan(colour, [], live, live)).toEqual({ kind: 'single', color: '#e0f2fe', label: 'Live mix' })
+      expect(waterfallPlan(colour, [parts[0]], live, live)).toEqual({ kind: 'single', color: '#e0f2fe', label: 'Live mix' })
+    }
+    expect(waterfallPlan('level', [], live, live)).toEqual({ kind: 'level', label: 'Live mix' })
   })
 })

@@ -14,10 +14,12 @@ import { DESK, MIC, installFakeInputs, live, mic, type FakeDevice } from './fake
 interface SpectrumInfo {
   sourceId: string | null
   mixId: string | null
-  layers: { id: string; amplitude: number; peak: { hz: number } | null }[]
+  layers: { id: string; peak: { hz: number } | null }[]
   sources: { id: string; label: string; channels: number }[]
   peak: { hz: number; db: number } | null
   binHz: number | null
+  history: { slices: number; newest: number | null }
+  waterfall: { plan: 'loudest' | 'parts' | 'single' | 'level' | null; inspectOwner: string | null } | null
 }
 
 const spectrum = (page: Page) => probe<SpectrumInfo>(page, 'spectrum')
@@ -261,6 +263,11 @@ test.describe('Live modes', () => {
     expect(info.layers.map((l) => l.id)).toEqual(['live'])
     await expect(page.getByTestId('spectrum-layers')).toContainText('Live mix')
     await expectPeakNear(page, 'live', DESK.freq)
+    // A whole mix is one colour: no instruments are invented. Slices follow the live clock.
+    expect((await spectrum(page)).waterfall?.plan).toBe('single')
+    await expect(page.getByTestId('spectrum-colour-note')).toContainText('Live mix: this source has no separate parts')
+    await expect.poll(async () => (await spectrum(page)).history.slices).toBeGreaterThan(10)
+    expect((await spectrum(page)).history.newest!).toBeLessThanOrEqual((await engine(page)).currentTime + 0.05)
     await page.getByRole('radio', { name: 'Left and right' }).check()
     await expect
       .poll(async () => {
@@ -330,6 +337,9 @@ test.describe('Live modes', () => {
     await expect.poll(async () => (await live(page)).channelLevels?.length).toBe(4)
     for (const [i, hz] of [220, 880, 440, 660].entries()) await expectPeakNear(page, `p${i + 1}`, hz)
     await expect.poll(async () => (await spectrum(page)).layers.map((l) => Math.round(l.peak?.hz ?? 0))).toEqual([220, 880, 440, 660])
+    // Separate channels are genuine parts, so the waterfall of all of them shows which one is loudest.
+    await page.getByTestId('spectrum-source').selectOption({ index: 0 })
+    await expect.poll(async () => (await spectrum(page)).waterfall?.plan).toBe('loudest')
     await page.getByTestId('live-settings').click()
     await page.setViewportSize({ width: 390, height: 844 })
     await expect.poll(() => dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
@@ -433,7 +443,12 @@ test.describe('Live modes', () => {
     await expectPeakNear(page, 'vocals', DESK.freq)
     await expectPeakNear(page, 'input-now', DESK.freq)
     expect((await spectrum(page)).layers.map((l) => l.id)).toEqual(['input-now'])
+    expect((await spectrum(page)).waterfall?.plan).toBe('single')
+    await expect(page.getByTestId('spectrum-view')).toContainText('Time follows the live input as it arrives.')
     await page.getByTestId('spectrum-source').selectOption('all')
+    // The parts and the time axis share the delayed timeline.
+    await expect(page.getByTestId('spectrum-view')).toContainText(/Time follows the separated parts, \d\.\d s behind the live input\./)
+    expect((await spectrum(page)).waterfall?.plan).toBe('loudest')
 
     // Synchronisation: silence the input and time when the input and each part fall silent, all with the same raw meter.
     const timing = await page.evaluate(async () => {

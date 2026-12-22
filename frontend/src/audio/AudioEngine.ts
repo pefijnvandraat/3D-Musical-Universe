@@ -118,6 +118,7 @@ export class AudioEngine {
   private readonly listeners = new Set<Listener>()
   private lastStart: ScheduledStart[] = []
   private playToken = 0
+  private seeks = 0
   private liveBuffers = 0
   private readonly tracked = new WeakSet<AudioBuffer>()
   private readonly finalizer =
@@ -152,6 +153,11 @@ export class AudioEngine {
 
   getState(): EngineState {
     return this.state
+  }
+
+  /** Changes on every seek and restart, so time-based views know their history no longer follows on. */
+  get seekCount(): number {
+    return this.seeks
   }
 
   on(listener: Listener): () => void {
@@ -329,6 +335,7 @@ export class AudioEngine {
   seek(time: number): void {
     if (this.state === 'empty' || this.state === 'live') return
     const t = Math.min(Math.max(time, 0), this.durationSec)
+    this.seeks++
     if (this.state === 'playing') {
       this.stopSources()
       this.startSources(t)
