@@ -49,9 +49,9 @@ export default function App() {
           </p>
         ) : spectrum ? (
           <p className="sr-only">
-            In 3D, the left panel shows frequency, the right panel shows the waveform over time and the numbered
-            waves identify the available signals. Select a signal or switch to Flat for a detailed frequency chart.
-            A text readout and octave-band table give the levels.
+            In 3D, the Spectrum is a waterfall: the newest frequency graph is at the front and older ones move back
+            over time. Colour shows the loudest part, each part, or the level. Select a signal or switch to Flat for a
+            detailed frequency chart. A text readout and octave-band table give the levels and the loudest parts.
           </p>
         ) : (
           <p className="sr-only">

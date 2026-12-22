@@ -6,16 +6,34 @@ import { engine, features, openApp, probe, setRange, startDemo } from './helpers
  * the expected frequency and level are known to the decibel.
  */
 
+interface WaterfallInfo {
+  style: 'lines' | 'mountain' | 'sonogram'
+  level: number
+  columns: number
+  rows: number
+  step: number
+  oldest: number | null
+  frontDb: number | null
+  inspectOwner: string | null
+  frontShare: Record<string, number>
+  front: [number, number, number, number]
+  plan: 'loudest' | 'parts' | 'single' | 'level' | null
+  colour: 'loudest' | 'parts' | 'level'
+  seconds: number
+}
+
 interface SpectrumInfo {
   sourceId: string | null
   mixId: string | null
-  amplitude: number
-  layers: { id: string; color: string; peak: { hz: number; db: number } | null; amplitude: number; visible: boolean }[]
-  camera: { azimuth: number; zoom: number } | null
+  layers: { id: string; label: string; color: string; peak: { hz: number; db: number } | null; total: number; visible: boolean }[]
+  camera: { azimuth: number; polar: number; zoom: number } | null
+  history: { slices: number; sliceSeconds: number; newest: number | null; clears: number }
+  waterfall: WaterfallInfo | null
   sources: { id: string; label: string; channels: number }[]
   channels: 'combined' | 'split'
   frames: number
   drawMs: number
+  sceneMs: number
   sampleRate: number | null
   topHz: number | null
   binHz: number | null
@@ -115,6 +133,11 @@ test.describe('Spectrum view', () => {
     await setRange(page, 'spectrum-inspect', Math.round((Math.log(1000 / 20) / Math.log(info.topHz! / 20)) * 1000))
     await expect.poll(async () => Math.abs((await spectrum(page)).inspectHz - 1000)).toBeLessThan(10)
     expect(Math.abs(((await spectrum(page)).inspectDb ?? -200) + 6)).toBeLessThan(1)
+    // The newest row of the waterfall holds the same calibrated level. One file is one colour, never invented parts.
+    await expect.poll(async () => Math.abs(((await spectrum(page)).waterfall?.frontDb ?? -200) + 6)).toBeLessThan(1)
+    expect((await spectrum(page)).waterfall?.plan).toBe('single')
+    await expect(page.getByTestId('spectrum-colour-note')).toContainText('no separate parts')
+    await expect(page.getByTestId('spectrum-canvas')).toHaveAttribute('aria-label', /Waterfall, Lines, last 5 seconds, newest at the front\. Full mix only/)
 
     // Volume at zero does not change the measurement, and the sound keeps playing.
     const before = (await engine(page)).lastStart
@@ -130,7 +153,7 @@ test.describe('Spectrum view', () => {
     await expect.poll(async () => (await spectrum(page)).total ?? 0, { timeout: 15_000 }).toBeLessThan(-130)
     await expect(page.getByTestId('spectrum-readout')).toContainText('Loudest: no signal')
     await expect(page.getByTestId('spectrum-bands')).not.toContainText(/-\d+\.\d/)
-    expect((await spectrum(page)).amplitude).toBe(0)
+    expect((await spectrum(page)).layers[0].total).toBeLessThan(-130)
   })
 
   test('opposite-phase stereo keeps its energy, and left and right can be read separately', async ({ page }) => {
@@ -141,7 +164,8 @@ test.describe('Spectrum view', () => {
     await expect.poll(async () => Math.abs(((await spectrum(page)).peak?.db ?? -200) + 6), { timeout: 15_000 }).toBeLessThan(0.5)
     let info = await spectrum(page)
     expect(Math.abs(info.peak!.hz - 2000)).toBeLessThan(info.binHz!)
-    expect(info.amplitude).toBeCloseTo(dbfs(-6), 2)
+    // The total keeps the energy of both sides: -6 dBFS, not silence.
+    expect(Math.abs(info.total! + 6)).toBeLessThan(0.5)
 
     // A louder left side: 500 Hz at -6 dBFS left, -18 dBFS right.
     await playFile(page, 'left-heavy', makeWav(sine(500, dbfs(-6)), sine(500, dbfs(-18))))
@@ -157,8 +181,9 @@ test.describe('Spectrum view', () => {
     await expect(page.getByTestId('spectrum-readout')).toContainText(/left -6\.\d dBFS, right -1[78]\.\d dBFS/)
   })
 
-  test('separated files show the supplied waves, with the real sum on both panels', async ({ page }) => {
-    // Two stems cancel. Neither the sum of the powers nor an invented sine would be silent.
+  test('separated parts colour the waterfall where each one is loudest, and parts that cancel stay silent', async ({ page }) => {
+    // At 440 Hz the two parts cancel exactly; neither adding their powers nor an invented wave would be silent.
+    // Elsewhere each part has its own tone: the voice at 6 kHz and the piano at 2 kHz, both at -18 dBFS.
     const stems = [
       { name: 'vox', kind: 'vocals', label: 'Lead voice', url: '/api/vox.wav' },
       { name: 'keys', kind: 'piano', label: 'Stage piano', url: '/api/keys.wav' },
@@ -169,42 +194,80 @@ test.describe('Spectrum view', () => {
     await page.route('**/api/tracks', (route) => route.fulfill({ json: route.request().method() === 'GET' ? [] : {
       id: 'test', title: 'cancel', model: 'test', status: 'completed', stems, folded: [],
     } }))
+    const waves: Wave[] = [
+      (i, sr) => sine(440, 0.25)(i, sr) + sine(6000, 0.125)(i, sr),
+      (i, sr) => sine(440, -0.25)(i, sr) + sine(2000, 0.125)(i, sr),
+    ]
     for (const [i, stem] of stems.entries()) {
       // Chromium decodes positive and negative PCM16 with slightly different scales.
-      const body = makeWav(sine(440, i === 0 ? 0.25 : -0.25), undefined, 15, 'float32')
+      const body = makeWav(waves[i], undefined, 20, 'float32')
       await page.route(`**${stem.url}`, (route) => route.fulfill({ contentType: 'audio/wav', body }))
     }
     await openApp(page)
     await viewButton(page, 'Spectrum').click()
     await playFile(page, 'cancel', makeWav(() => 0))
-    await expect.poll(async () => (await spectrum(page)).layers.filter((l) => l.amplitude > 0.24).length).toBe(2)
+    await expect.poll(async () => (await spectrum(page)).layers.filter((l) => (l.peak?.db ?? -200) > -13).length).toBe(2)
     const info = await spectrum(page)
     expect(info.layers.map((l) => l.id)).toEqual(['vox', 'keys'])
     expect(info.layers.every((l) => Math.abs((l.peak?.hz ?? 0) - 440) < 6)).toBe(true)
     expect(info.mixId).toBe('all')
-    expect(info.amplitude).toBe(0)
-    expect(info.total).toBeLessThan(-120)
+    expect(info.waterfall?.plan).toBe('loudest')
+    // The real sum: two tones at -18 dBFS, so -15 dBFS in total, and nothing at 440 Hz.
+    expect(Math.abs(info.total! + 15)).toBeLessThan(1)
+    const inspect = (hz: number) => setRange(page, 'spectrum-inspect', Math.round((Math.log(hz / 20) / Math.log(info.topHz! / 20)) * 1000))
+    const readout = page.getByTestId('spectrum-readout')
+    await inspect(440)
+    await expect.poll(async () => (await spectrum(page)).inspectDb ?? 0).toBeLessThan(-100)
+    await expect.poll(async () => (await spectrum(page)).waterfall?.frontDb ?? 0).toBeLessThan(-100)
+    expect((await spectrum(page)).waterfall?.inspectOwner).toBeNull()
+    await expect(readout).toContainText('Loudest part here: none')
+    await inspect(2000)
+    await expect.poll(async () => (await spectrum(page)).waterfall?.inspectOwner).toBe('keys')
+    await expect(readout).toContainText('Loudest part here: Stage piano')
+    await expect(page.getByTestId('spectrum-canvas')).toHaveAttribute('aria-label', /Loudest part at [\d.]+ kHz: Stage piano/)
+    await inspect(6000)
+    await expect.poll(async () => (await spectrum(page)).waterfall?.inspectOwner).toBe('vox')
+    await expect(readout).toContainText('Loudest part here: Lead voice')
+    const share = (await spectrum(page)).waterfall!.frontShare
+    expect(Object.keys(share).sort()).toEqual(['keys', 'vox'])
+    // Octave bands: 500 Hz has no leader (the parts cancel), 2 kHz is the piano, 8 kHz the voice.
+    const owners = page.getByTestId('spectrum-band-owners').locator('td')
+    await expect(owners.nth(4)).toHaveText('—')
+    await expect(owners.nth(6)).toHaveText('Stage piano')
+    await expect(owners.nth(8)).toHaveText('Lead voice')
+
+    // One see-through waterfall per part, and a heat map of the sum.
+    await page.getByTestId('spectrum-colour').selectOption('parts')
+    await expect.poll(async () => (await spectrum(page)).waterfall?.plan).toBe('parts')
+    await page.getByTestId('spectrum-colour').selectOption('level')
+    await expect.poll(async () => (await spectrum(page)).waterfall?.plan).toBe('level')
+    await expect(page.getByTestId('spectrum-heat-scale')).toBeVisible()
+    await page.getByTestId('spectrum-colour').selectOption('loudest')
+
+    // One part alone, in its own colour.
     await page.getByTestId('spectrum-layers').getByRole('button', { name: /Lead voice/ }).click()
     await expect(page.getByTestId('spectrum-bands')).toContainText('Lead voice')
+    await expect.poll(async () => (await spectrum(page)).waterfall?.plan).toBe('single')
+    await expect(page.getByTestId('spectrum-colour-note')).toContainText('Lead voice alone')
     await expect.poll(async () => (await spectrum(page)).peak?.db ?? -140).toBeGreaterThan(-13)
-    expect((await spectrum(page)).amplitude).toBe(0)
   })
 
-  test('3D labels, camera and Flat keep the last measured frame while paused', async ({ page }) => {
+  test('waterfall labels, camera, styles and Flat keep the last measured frame while paused', async ({ page }) => {
     await openApp(page)
     await viewButton(page, 'Spectrum').click()
     await startDemo(page)
     const canvas = page.getByTestId('spectrum-canvas')
     const legend = page.getByTestId('spectrum-layers')
     await expect(legend.getByRole('button')).toHaveCount(6)
-    await expect(canvas).toHaveAttribute('aria-label', /3D waveforms: .*Vocals.*Bass.*Time panel: All parts together/)
-    await expect.poll(async () => (await spectrum(page)).amplitude).toBeGreaterThan(0.01)
+    await expect(canvas).toHaveAttribute('aria-label', /Waterfall, Lines, last 5 seconds, newest at the front\. Colour shows the loudest part at each frequency and moment: Vocals.*Bass.*Frequency spectrum of All parts together/)
+    await expect.poll(async () => (await spectrum(page)).history.slices, { timeout: 20_000 }).toBeGreaterThan(20)
     await page.getByTestId('play-button').click()
     await expect.poll(async () => (await engine(page)).state).toBe('paused')
     const initial = await spectrum(page)
     const time = (await engine(page)).currentTime
     expect(new Set(initial.layers.map((l) => l.color)).size).toBe(6)
     expect(initial.camera).not.toBeNull()
+    expect(initial.waterfall).toMatchObject({ style: 'lines', plan: 'loudest', seconds: 5 })
     await canvas.press('ArrowLeft')
     await canvas.press('=')
     const moved = await spectrum(page)
@@ -222,9 +285,27 @@ test.describe('Spectrum view', () => {
     expect((await spectrum(page)).camera!.azimuth).not.toBeCloseTo(initial.camera!.azimuth)
     await page.keyboard.press('r')
     await expect.poll(async () => (await spectrum(page)).camera!.azimuth).toBeCloseTo(initial.camera!.azimuth)
-    // This point is inside the low-frequency end of the blue panel at the home angle.
-    await page.mouse.move(box.x + box.width * 0.18, box.y + box.height * 0.58)
+    // Just above the low end of the front edge: the newest spectrum, at low frequencies.
+    const [x0, y0, x1] = (await spectrum(page)).waterfall!.front
+    await page.mouse.move(box.x + x0 + (x1 - x0) * 0.1, box.y + y0 - 8)
     await expect.poll(async () => (await spectrum(page)).inspectHz).toBeLessThan(200)
+
+    // Styles and colours redraw the same stored history: nothing is cleared while paused.
+    await page.getByTestId('spectrum-style').selectOption('mountain')
+    await expect.poll(async () => (await spectrum(page)).waterfall?.style).toBe('mountain')
+    await page.getByTestId('spectrum-style').selectOption('sonogram')
+    await expect.poll(async () => (await spectrum(page)).waterfall?.style).toBe('sonogram')
+    // The sonogram draws every slice and is seen from above.
+    const sonogram = await spectrum(page)
+    expect(sonogram.waterfall!.step).toBe(1)
+    expect(sonogram.camera!.polar).toBeLessThan(0.5)
+    await setRange(page, 'spectrum-history', 2)
+    await expect.poll(async () => (await spectrum(page)).waterfall?.oldest ?? 99).toBeLessThanOrEqual(2)
+    await expect(page.getByTestId('spectrum-history')).toHaveAttribute('aria-valuetext', '2 seconds')
+    await expect(canvas).toHaveAttribute('aria-label', /Waterfall, Sonogram \(top view\), last 2 seconds/)
+    await setRange(page, 'spectrum-history', 5)
+    await page.getByTestId('spectrum-style').selectOption('lines')
+    expect((await spectrum(page)).history).toEqual(initial.history)
     await legend.getByRole('button', { name: /Bass/ }).press('Enter')
     await expect(page.getByTestId('spectrum-source')).toHaveValue('bass')
     const bass = await spectrum(page)
@@ -245,6 +326,47 @@ test.describe('Spectrum view', () => {
     await page.getByTestId('instrument-card').getByRole('button', { name: 'Focus' }).click()
     await expect(page.getByTestId('spectrum-source')).toHaveValue('vocals')
     expect((await engine(page)).currentTime).toBeCloseTo(time)
+  })
+
+  test('the waterfall follows playback time: a slice per 50 ms, still while paused, and a fresh start after a seek', async ({ page }) => {
+    await openApp(page)
+    await viewButton(page, 'Spectrum').click()
+    await startDemo(page)
+    await expect.poll(async () => (await spectrum(page)).history.slices, { timeout: 20_000 }).toBeGreaterThan(30)
+    // The newest slice follows the audio clock, whatever the frame rate.
+    const a = await spectrum(page)
+    const ta = (await engine(page)).currentTime
+    await page.waitForTimeout(1500)
+    const b = await spectrum(page)
+    const tb = (await engine(page)).currentTime
+    expect(a.history.sliceSeconds).toBe(0.05)
+    expect(Math.abs(b.history.newest! - a.history.newest! - (tb - ta))).toBeLessThan(0.25)
+    expect(b.history.newest!).toBeLessThanOrEqual(tb + 0.05)
+    expect(b.history.slices - a.history.slices).toBeGreaterThan(20)
+
+    await page.getByTestId('play-button').click()
+    await expect.poll(async () => (await engine(page)).state).toBe('paused')
+    await page.waitForTimeout(300)
+    const paused = await spectrum(page)
+    await page.waitForTimeout(800)
+    const still = await spectrum(page)
+    expect(still.history).toEqual(paused.history)
+    // Nothing changes while paused, so nothing is redrawn.
+    expect(still.frames).toBe(paused.frames)
+    await expect(page.getByTestId('spectrum-view')).toContainText('Paused: the waterfall stands still.')
+
+    // A seek starts a new history at the new position.
+    await setRange(page, 'timeline', 3)
+    await expect.poll(async () => (await spectrum(page)).history.clears).toBe(paused.history.clears + 1)
+    expect((await spectrum(page)).history.slices).toBe(0)
+    await page.getByTestId('play-button').click()
+    await expect.poll(async () => (await spectrum(page)).history.slices).toBeGreaterThan(5)
+    const resumed = await spectrum(page)
+    expect(resumed.history.newest!).toBeGreaterThanOrEqual(3)
+    expect(resumed.history.newest!).toBeLessThan((await engine(page)).currentTime + 0.05)
+    // Restart does the same.
+    await page.getByRole('button', { name: /restart/i }).click()
+    await expect.poll(async () => (await spectrum(page)).history.clears).toBe(paused.history.clears + 2)
   })
 
   test('the demo lists every part, and changing view or signal never interrupts playback', async ({ page }) => {

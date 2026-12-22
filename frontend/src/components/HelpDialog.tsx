@@ -80,14 +80,18 @@ export function HelpDialog() {
 
       <h3 className="mt-4 font-semibold text-white">Spectrum view</h3>
       <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
-        <li>Choose <strong>Spectrum</strong> at the top (or press V) to see how loud each frequency is right now, from 20 Hz to 22 kHz (or the highest frequency the input carries).</li>
-        <li>In <strong>3D</strong>, the blue panel shows the mix in white and each part in its own colour. The red panel shows the last 32 milliseconds of the mix. The numbered waves are the actual sounds, scaled for visibility. The dots mark each part's strongest frequency, not necessarily the note being played.</li>
-        <li>Select a name under the chart to highlight its wave. Select it again for the full mix. A song without separated parts or Live Mix has just one wave. For Live AI, the mix and parts share the same delay. Choose "Live input (now)" to see the incoming signal alone.</li>
-        <li>Drag to rotate, right-drag to pan, and scroll or pinch to zoom. With the chart focused, use arrow keys, plus and minus, and Home to reset. Choose <strong>Flat</strong> for a straight-on reading.</li>
-        <li>On the frequency panel and in Flat, frequency increases from left to right on a logarithmic scale. Bottom to top is level in dBFS: 0 dBFS is a full-scale tone, and every 6 dB is about half or double the signal.</li>
+        <li>Choose <strong>Spectrum</strong> at the top (or press V) to see how loud each frequency is, from 20 Hz to 22 kHz (or the highest frequency the input carries).</li>
+        <li>In <strong>3D</strong>, the Spectrum is a waterfall. The newest frequency graph is at the front. Every 50 milliseconds of playback or input, a new graph comes in at the front and the earlier ones move one step back. The oldest drops off at the back. Front to back is time, from "now" to the History length (2 to 10 seconds, 5 by default).</li>
+        <li><strong>Style</strong>: <em>Lines</em> shows stacked line graphs. <em>Mountain landscape</em> shows a shaded surface. <em>Sonogram (top view)</em> shows the whole history as an image seen from above, with brightness for level.</li>
+        <li><strong>Colour</strong>: <em>Loudest part</em> colours each point in the colour of the part that is loudest at that frequency and moment. Grey means too quiet to tell, or a hidden part. <em>Each part, see-through</em> draws one waterfall per part on top of each other. <em>Level (heat map)</em> colours by level, from dark (quiet) to bright (loud), for the signal you choose.</li>
+        <li>Parts only appear when the source really has them: separated songs, Live AI and Live Studio channels. A song without separated parts and Live Mix are one whole mix, shown in one colour. No instruments are invented. For Live AI, the time axis follows the separated parts, which run a fixed delay behind the input. Choose "Live input (now)" to see the incoming signal alone.</li>
+        <li>When playback pauses, the waterfall stands still. A seek or a restart starts a new history from that point. If the computer is too busy to keep up for more than a quarter of a second, that moment stays empty, because there is no measurement for it.</li>
+        <li>Select a name under the chart to show that part alone. Select it again for all parts.</li>
+        <li>Drag to rotate and scroll or pinch to zoom. With the chart focused, use arrow keys, plus and minus, and Home to reset. Choose <strong>Flat</strong> for a straight-on reading of the current spectrum.</li>
+        <li>Frequency increases from left to right on a logarithmic scale. Bottom to top is level in dBFS: 0 dBFS is a full-scale tone, and every 6 dB is about half or double the signal.</li>
         <li>Choose the <strong>Signal</strong>: all parts together, or one separated part or input channel. Show left and right as separate lines, or combined. Combined uses the energy of both sides, so sounds in opposite phase do not cancel out.</li>
-        <li>Move the pointer over the frequency panel, or use the <strong>Inspect frequency</strong> slider, to read one frequency. Peak hold keeps the highest level for 1.5 seconds. The table below lists the level per octave as text.</li>
-        <li>The spectrum is measured before the volume and Mute, so it shows the signal itself. Changing the view does not pause or change the sound.</li>
+        <li>Move the pointer over the front of the waterfall or the floor, or use the <strong>Inspect frequency</strong> slider, to read one frequency. The readout also names the loudest part there. Peak hold keeps the highest level for 1.5 seconds. The table below lists the level and the loudest part per octave as text.</li>
+        <li>The spectrum is measured before the volume and Mute, so it shows the signal itself. Changing the view, style or colour does not pause or change the sound.</li>
       </ul>
 
       <h3 className="mt-4 font-semibold text-white">Live input</h3>
