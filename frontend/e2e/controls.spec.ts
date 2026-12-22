@@ -95,6 +95,16 @@ test.describe('Collapsing controls', () => {
     await page.keyboard.press('Space')
     await expect.poll(async () => (await engine(page)).state).toBe('playing')
 
+    // Dialogs still open over the hidden controls, and closing one leaves the controls hidden.
+    const help = page.getByRole('dialog', { name: /how music universe 3d works/i })
+    await page.keyboard.press('?')
+    await expect(help).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(help).toBeHidden()
+    await expect(show).toBeVisible()
+    await expect(page.getByTestId('play-button')).toBeHidden()
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+
     // The Soundstage camera moves closer into the space the controls leave free.
     await page.keyboard.press('c')
     await page.keyboard.press('v')
