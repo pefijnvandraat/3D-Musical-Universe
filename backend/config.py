@@ -90,7 +90,7 @@ class Settings:
     #: When this folder exists the backend also serves the built web app.
     frontend_dist: Path = REPO_DIR / "frontend" / "dist"
     #: Live AI: model, and seconds of new audio per separation step (0 = chosen from the measured speed).
-    live_model: str = "htdemucs"
+    live_model: str = "umxhq"
     live_hop_seconds: float = 0.0
     #: Seconds kept back from the end of each window, so every kept part has context on both sides.
     live_margin_seconds: float = 0.5

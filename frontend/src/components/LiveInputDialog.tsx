@@ -13,7 +13,7 @@ import {
 } from '../app/controller'
 import { describeChannels } from '../audio/live/LiveCapture'
 import type { LiveMode } from '../audio/live/rigs'
-import { mappingProblem } from '../audio/live/studio'
+import { mappingProblem, PROVISIONAL_CHANNELS } from '../audio/live/studio'
 import { useLiveStore, type ActiveInput, type LiveStatus, type StudioSource } from '../state/liveStore'
 import { useUiStore } from '../state/uiStore'
 import { CloseIcon, MicIcon, StopIcon } from './icons'
@@ -26,7 +26,7 @@ function statusText(status: LiveStatus, active: ActiveInput | null, waitingFor: 
         ? 'Waiting for the local audio bridge to open the input.'
         : 'Waiting for the browser. If it asks, choose Allow to use the input.'
     case 'live':
-      return `Connected: ${active?.label ?? 'input'}, ${describeChannels(active?.channels ?? null)}${active ? ` (${LIVE_MODE_NAMES[active.mode]})` : ''}.`
+      return `Connected: ${active?.label ?? 'input'}, ${describeChannels(active?.channels ?? null, active?.mode === 'studio')}${active ? ` (${LIVE_MODE_NAMES[active.mode]})` : ''}.`
     case 'stopped':
       return 'Stopped. The input is released.'
     case 'disconnected':
@@ -55,8 +55,8 @@ const MODE_TEXT: Record<LiveMode, string> = {
 }
 
 const SOURCE_TEXT: Record<StudioSource, string> = {
-  browser: 'The input the browser offers. Browsers give at most 2 channels.',
-  bridge: 'The local service reads every channel of an audio interface on this computer. Needs the sounddevice package.',
+  browser: 'Use the channels your browser provides, up to 32. Check the meters after Start. If channels are missing or silent, try the bridge.',
+  bridge: 'Read up to 32 inputs directly from the interface on this computer. Needs the local service and sounddevice.',
 }
 
 /**
@@ -72,6 +72,7 @@ export function LiveInputDialog() {
   const devices = useLiveStore((s) => s.devices)
   const labelled = useLiveStore((s) => s.labelled)
   const selected = useLiveStore((s) => s.selectedDeviceId)
+  const browserChannels = useLiveStore((s) => s.browserChannels)
   const selectDevice = useLiveStore((s) => s.selectDevice)
   const active = useLiveStore((s) => s.active)
   const mode = useLiveStore((s) => s.mode)
@@ -93,12 +94,8 @@ export function LiveInputDialog() {
 
   const aiProblem = open && mode === 'ai' ? liveAiProblem(health) : null
   const sourceProblem = open && mode === 'studio' ? studioSourceProblem(studioSource, health) : null
-  const studioChannels = bridge
-    ? (bridgeDevice?.channels ?? 0)
-    : active?.mode === 'studio' && active.studioSource === 'browser'
-      ? Math.max(1, Math.min(active.channels ?? 2, 2))
-      : 2
-  const runningStudio = isLive && active?.mode === 'studio' && active.studioSource === studioSource && (!bridge || active.deviceId === bridgeDeviceId)
+  const studioChannels = bridge ? (bridgeDevice?.channels ?? 0) : (browserChannels ?? PROVISIONAL_CHANNELS)
+  const runningStudio = isLive && active?.mode === 'studio' && active.studioSource === studioSource && active.deviceId === (bridge ? bridgeDeviceId : selected)
   let startProblem: string | null = mode === 'ai' ? aiProblem : mode === 'studio' ? sourceProblem : null
   if (!startProblem && bridge && !bridgeDevice)
     startProblem =
@@ -215,10 +212,8 @@ export function LiveInputDialog() {
         {mode === 'mix' && <li>The input is shown as one whole mix. Instruments are not separated.</li>}
         {mode === 'ai' && (
           <li>
-            Separation is heavy work. On the test computer without a graphics card the parts arrived 8 to 14 seconds after
-            the sound. Without a graphics card the browser also draws the 3D scene on the processor; when that leaves too
-            little time, Live AI says so and the input continues as Live Mix. A computer that falls behind later skips parts
-            of the input and the app shows how much.
+            The parts appear together, a few seconds behind the sound. The bottom bar shows the delay and any skipped
+            audio. If this computer cannot keep up at startup, the input continues as Live Mix.
           </li>
         )}
         {mode === 'studio' && (
@@ -237,9 +232,8 @@ export function LiveInputDialog() {
 
       {mode === 'ai' && (
         <p className="mt-3 rounded-xl border border-white/10 p-3 text-xs leading-relaxed text-white/70" data-testid="live-ai-info">
-          Model: {health?.live_ai?.model_label ?? 'Demucs'}. The Demucs code is MIT licensed. Its model weights are
-          downloaded by Demucs the first time you use it and come with their own terms; see the README before using them
-          commercially. If Live AI stops, the input keeps running as Live Mix.
+          Model: Open-Unmix HQ. The first run downloads about 143 MB from Zenodo. The code and these four model files
+          are MIT licensed. If Live AI stops, the input keeps running as Live Mix.
         </p>
       )}
 
@@ -358,13 +352,15 @@ export function LiveInputDialog() {
 
           {mode === 'studio' && (bridge ? bridgeDevice !== null : true) && (
             <StudioMappingEditor
+              key={bridge ? `bridge-${bridgeDeviceId}` : `browser-${selected}`}
               channels={studioChannels}
+              provisional={!bridge && browserChannels === null}
               channelNames={bridge ? (bridgeDevice?.channelNames ?? null) : null}
               running={runningStudio}
             />
           )}
 
-          <p className="mt-3 text-sm text-white/80" data-testid="live-status">
+          <p role="status" className="mt-3 text-sm text-white/80" data-testid="live-status">
             <span className="font-semibold text-white">Status: </span>
             {statusText(status, active, bridge ? 'bridge' : 'browser')}
           </p>
@@ -432,8 +428,7 @@ export function LiveInputDialog() {
       <p className="mt-4 text-xs text-white/50">
         Tested in Chrome-based browsers. Firefox and Safari also support live input but were not tested. The page must be
         opened from localhost or over https. Sound from other apps, the system or the network is not captured. The audio
-        bridge was tested with simulated devices and a stereo Windows input; no multichannel interface was available for
-        testing.
+        bridge was tested with simulated audio. No physical interface was tested.
       </p>
     </dialog>
   )

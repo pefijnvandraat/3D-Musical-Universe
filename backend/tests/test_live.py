@@ -225,8 +225,28 @@ def receive_until(ws, kind: str) -> dict:  # type: ignore[no-untyped-def]
 
 def test_health_reports_live_ai_and_bridge(client: TestClient) -> None:
     body = client.get("/api/health").json()
-    assert body["live_ai"] == {"available": True, "model": "htdemucs", "model_label": "Four stems", "reason": None}
+    assert body["live_ai"] == {"available": True, "model": "umxhq", "model_label": "Open-Unmix HQ", "reason": None}
     assert set(body["bridge"]) == {"available", "reason", "simulated", "asio", "host_apis"}
+
+
+def test_old_live_model_setting_does_not_silently_use_file_weights(settings: Settings, fake: FakeSeparator) -> None:
+    with TestClient(create_app(replace(settings, live_model="htdemucs"), separator=fake)) as c:
+        live = c.get("/api/health").json()["live_ai"]
+        assert not live["available"]
+        assert "umxhq" in live["reason"]
+
+
+def test_live_download_failure_gives_setup_and_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    torch = pytest.importorskip("torch")
+    from separation.base import SeparationUnavailable
+    from separation.umxhq import load_window
+
+    def offline(*args, **kwargs):
+        raise OSError("Offline")
+
+    monkeypatch.setattr(torch.hub, "load_state_dict_from_url", offline)
+    with pytest.raises(SeparationUnavailable, match="Zenodo.*Live Mix or Live Studio"):
+        load_window.__wrapped__("cpu")
 
 
 def test_live_ai_streams_separated_chunks_in_order(client: TestClient, fake: FakeSeparator) -> None:
@@ -373,13 +393,13 @@ def test_bridge_can_be_switched_off(settings: Settings, fake: FakeSeparator) -> 
 
 
 @pytest.mark.slow
-def test_real_demucs_streams_faster_than_real_time(settings: Settings) -> None:
+def test_real_umxhq_streams_faster_than_real_time(settings: Settings) -> None:
     from separation.demucs_separator import DemucsSeparator
 
     sep = DemucsSeparator(settings)
     if not sep.available():
         pytest.skip("Demucs is not installed")
-    live = sep.live_window("htdemucs")
+    live = sep.live_window(settings.live_model)
     window = np.zeros((2, int(live.window_seconds * live.sample_rate)), dtype=np.float32)
     live.separate(window)
     t0 = time.perf_counter()
@@ -393,8 +413,16 @@ def test_real_demucs_streams_faster_than_real_time(settings: Settings) -> None:
     stream.push(0, song)
     chunk = stream.process(stream.take_job())
     assert chunk.groups.shape[0] == 1 + len(live.sources)
-    # Demucs stems add up to the mix closely.
+    assert set(live.sources) == {"drums", "bass", "other", "vocals"}
+    assert all(np.isfinite(stem).all() and np.max(np.abs(stem)) > 1e-6 for stem in chunk.groups[1:])
+    # The model must distinguish low tones from short bursts, not just split the gain.
+    spectra = np.abs(np.fft.rfft(chunk.groups[1:, 0]))
+    bass, drums = (spectra[live.sources.index(name)] for name in ("bass", "drums"))
+    # 55 and 220 Hz have equal amplitude in the input; either can be the loudest.
+    low = round(55 * hop)
+    assert bass[low] > spectra[:, low].sum() * 0.5
+    assert np.mean(drums[round(2000 * hop) :]) > np.mean(bass[round(2000 * hop) :])
     residual = chunk.groups[1:].sum(axis=0) - chunk.groups[0]
-    assert np.sqrt((residual**2).mean()) < 0.1 * np.sqrt((chunk.groups[0] ** 2).mean())
+    assert np.sqrt((residual**2).mean()) < 1e-5 * np.sqrt((chunk.groups[0] ** 2).mean())
     assert chunk.forward_seconds < hop
-    print(f"htdemucs window {live.window_seconds:.1f} s, one pass {forward:.2f} s, hop {hop:.2f} s, delay {p.delay_seconds(forward):.2f} s")
+    print(f"umxhq window {live.window_seconds:.1f} s, one pass {forward:.2f} s, hop {hop:.2f} s, delay {p.delay_seconds(forward):.2f} s")

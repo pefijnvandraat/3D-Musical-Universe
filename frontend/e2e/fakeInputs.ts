@@ -13,7 +13,8 @@ export interface FakeDevice {
   label: string
   pan: number
   freq: number
-  channels: 1 | 2
+  channels: 1 | 2 | 4
+  extraFrequencies?: [number, number]
   /** When set (stereo only), the left channel carries `freq` alone and the right channel this tone alone. */
   rightFreq?: number
 }
@@ -121,9 +122,10 @@ export async function installFakeInputs(page: Page, options: FakeMicOptions = {}
         const dest = ctx.createMediaStreamDestination()
         dest.channelCount = device.channels
         dest.channelCountMode = 'explicit'
-        if (device.rightFreq && device.channels === 2) {
-          const merger = ctx.createChannelMerger(2)
-          ;[device.freq, device.rightFreq].forEach((f, side) => {
+        if (device.rightFreq) {
+          dest.channelInterpretation = 'discrete'
+          const merger = ctx.createChannelMerger(device.channels)
+          ;[device.freq, device.rightFreq, ...(device.extraFrequencies ?? [])].forEach((f, side) => {
             const o = ctx!.createOscillator()
             o.frequency.value = f
             o.connect(merger, 0, side)

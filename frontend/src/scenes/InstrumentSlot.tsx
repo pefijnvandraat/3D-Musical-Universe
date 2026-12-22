@@ -115,7 +115,7 @@ export function InstrumentSlot({ stem, index, count, audible, selected, hovered,
   const labelVisible = showLabels || selected || hovered
 
   return (
-    <group ref={groupRef} visible={stem.visible} name={`instrument-${stem.id}`}>
+    <group ref={groupRef} visible={stem.visible} name={`instrument-${stem.id}`} scale={Math.min(1, 12 / count)}>
       <group ref={innerRef}>
         <Visual
           features={features}

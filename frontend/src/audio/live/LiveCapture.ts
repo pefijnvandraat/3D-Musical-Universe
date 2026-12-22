@@ -1,7 +1,9 @@
+import { MAX_STUDIO_PARTS } from './studio'
+
 /**
  * Live audio input: a microphone, USB audio interface or mixing desk captured
- * with getUserMedia. This module only opens and closes the input; the audio
- * engine analyses it. Nothing is recorded, stored or sent anywhere.
+ * with getUserMedia. This module opens and closes the input. Only Live AI
+ * sends it to the local service; no live mode records the sound.
  */
 
 export type LiveErrorKind = 'unsupported' | 'insecure' | 'denied' | 'not-found' | 'device-gone' | 'busy' | 'unknown'
@@ -67,15 +69,15 @@ export function liveSupportProblem(env: LiveEnvironment): LiveInputError | null 
 }
 
 /**
- * Asks for the sound as it is: two channels when the device has them, and no
+ * Prefer stereo for Mix and AI, or the widest available input for Studio. No
  * echo cancellation, noise suppression or automatic gain. Those are meant for
  * calls and would change levels and stereo.
  */
-export function audioConstraints(deviceId: string): MediaStreamConstraints {
+export function audioConstraints(deviceId: string, studio = false): MediaStreamConstraints {
   return {
     audio: {
       ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
-      channelCount: { ideal: 2 },
+      channelCount: { ideal: studio ? MAX_STUDIO_PARTS : 2 },
       echoCancellation: false,
       noiseSuppression: false,
       autoGainControl: false,
@@ -143,11 +145,49 @@ export async function listInputs(devices: MediaDevicesLike | undefined): Promise
   return { inputs, labelled }
 }
 
-export function describeChannels(channels: number | null): string {
+export function describeChannels(channels: number | null, studio = false): string {
+  if (studio) return channels === null ? 'channel count unknown; using input 1' : `${channels} channel${channels === 1 ? '' : 's'}`
   if (channels === null) return 'channels not reported by the browser'
   if (channels === 1) return 'mono (1 channel)'
   if (channels === 2) return 'stereo (2 channels)'
   return `${channels} channels (channels 1 and 2 are used as left and right)`
+}
+
+// Some Chromium builds expose all the audio planes here but only two through
+// createMediaStreamSource. Other browsers expose a video-only API or none.
+type TrackProcessor = new (options: { track: MediaStreamTrack; maxBufferSize: number }) => {
+  readable: ReadableStream<AudioData>
+}
+
+export function cancelStudioFrames(reader: ReadableStreamDefaultReader<AudioData>): void {
+  void reader.cancel().catch((error: unknown) => console.warn('Could not cancel the Studio frame reader:', error))
+}
+
+export async function openStudioFrames(session: LiveSession) {
+  const Processor = (window as Window & { MediaStreamTrackProcessor?: TrackProcessor }).MediaStreamTrackProcessor
+  if (!Processor || !window.AudioData || (session.channels !== null && session.channels <= 2)) return null
+  let reader: ReadableStreamDefaultReader<AudioData>
+  try {
+    reader = new Processor({ track: session.track, maxBufferSize: 8 }).readable.getReader()
+  } catch (error) {
+    if (error instanceof TypeError || (error instanceof DOMException && error.name === 'NotSupportedError')) return null
+    throw error
+  }
+  const timeout = window.setTimeout(() => cancelStudioFrames(reader), 5000)
+  try {
+    const { value } = await reader.read()
+    if (!value) {
+      // A busy renderer can delay the first frame. Switching silently to a
+      // stereo downmix would put several instruments on the wrong channels.
+      if (session.channels !== null) throw new Error('The browser did not deliver separate audio channels.')
+      return null
+    }
+    const channels = value.numberOfChannels
+    value.close()
+    return { channels, reader }
+  } finally {
+    window.clearTimeout(timeout)
+  }
 }
 
 function stopStream(stream: MediaStream): void {
@@ -180,7 +220,7 @@ export class LiveCapture {
   }
 
   /** Requests the input. Resolves null when a later open() or close() replaced this request. */
-  async open(deviceId: string): Promise<LiveSession | null> {
+  async open(deviceId: string, studio = false): Promise<LiveSession | null> {
     this.release()
     const token = ++this.token
     const env = this.environment()
@@ -188,7 +228,7 @@ export class LiveCapture {
     if (problem) throw problem
     let stream: MediaStream
     try {
-      stream = await (env.devices as Required<MediaDevicesLike>).getUserMedia(audioConstraints(deviceId))
+      stream = await (env.devices as Required<MediaDevicesLike>).getUserMedia(audioConstraints(deviceId, studio))
     } catch (err) {
       if (token !== this.token) return null
       throw describeCaptureError(err, deviceId !== '')

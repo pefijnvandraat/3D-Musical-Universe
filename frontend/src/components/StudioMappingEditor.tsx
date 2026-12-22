@@ -17,11 +17,13 @@ function inputName(ch: number, names: readonly string[] | null): string {
  */
 export function StudioMappingEditor({
   channels,
+  provisional,
   channelNames,
   running,
 }: {
   /** Channels the input has (or is expected to have before it starts). */
   channels: number
+  provisional: boolean
   channelNames: readonly string[] | null
   /** A Studio input is running, so changes can be applied to it. */
   running: boolean
@@ -29,6 +31,7 @@ export function StudioMappingEditor({
   const assignments = useLiveStore((s) => s.assignments)
   const setAssignments = useLiveStore((s) => s.setAssignments)
   const applied = useLiveStore((s) => s.appliedAssignments)
+  const requesting = useLiveStore((s) => s.status === 'requesting')
   const [applyResult, setApplyResult] = useState<{ ok: boolean; text: string } | null>(null)
   const id = useId()
   const problem = mappingProblem(assignments, channels)
@@ -54,11 +57,14 @@ export function StudioMappingEditor({
   }
 
   return (
-    <fieldset className="mt-4 rounded-xl border border-white/10 p-3" data-testid="studio-mapping">
+    <fieldset disabled={requesting} className="mt-4 min-w-0 rounded-xl border border-white/10 p-3" data-testid="studio-mapping">
       <legend className="px-1 text-sm font-semibold text-white">Instruments and channels</legend>
       <p id={`${id}-hint`} className="text-xs leading-relaxed text-white/65">
         Say which input carries which instrument. The app does not guess instruments from the sound. Use two inputs for a
-        stereo pair, such as keys or overhead microphones. This input has {channels} channel{channels === 1 ? '' : 's'}.
+        stereo pair, such as keys or overhead microphones.{' '}
+        {provisional
+          ? 'These are starting choices. Start to detect the channels, then open Input settings to adjust them.'
+          : `Mapping ${channels} input channel${channels === 1 ? '' : 's'}.`}
       </p>
       {running && (
         <div className="mt-2">
@@ -66,7 +72,7 @@ export function StudioMappingEditor({
           <ChannelMeters names={channelNames} />
         </div>
       )}
-      <div className="mt-2 overflow-x-auto">
+      <div className="relative mt-2 overflow-x-auto">
         <table className="w-full min-w-[30rem] text-left text-xs" aria-describedby={`${id}-hint`}>
           <thead className="text-white/60">
             <tr>
@@ -121,6 +127,7 @@ export function StudioMappingEditor({
                       className="max-w-[10rem] rounded-md border border-white/15 bg-black/40 px-1 py-1 text-white"
                       value={a.left}
                       aria-label={`Instrument ${n} input`}
+                      aria-describedby={`${id}-hint`}
                       onChange={(e) => update(i, { left: Number(e.target.value) })}
                     >
                       {Array.from({ length: channels }, (_, ch) => (
@@ -135,6 +142,7 @@ export function StudioMappingEditor({
                       className="max-w-[10rem] rounded-md border border-white/15 bg-black/40 px-1 py-1 text-white"
                       value={a.right ?? ''}
                       aria-label={`Instrument ${n} stereo pair with`}
+                      aria-describedby={`${id}-hint`}
                       onChange={(e) => update(i, { right: e.target.value === '' ? null : Number(e.target.value) })}
                     >
                       <option value="">None (mono)</option>
@@ -185,13 +193,13 @@ export function StudioMappingEditor({
           <span className="text-xs text-amber-100/85">Changes are not applied yet.</span>
         )}
         {applyResult && (
-          <span className={`text-xs ${applyResult.ok ? 'text-emerald-200' : 'text-amber-100'}`} data-testid="studio-apply-result">
+          <span role="status" className={`text-xs ${applyResult.ok ? 'text-emerald-200' : 'text-amber-100'}`} data-testid="studio-apply-result">
             {applyResult.text}
           </span>
         )}
       </div>
       {problem && (
-        <p className="mt-2 text-xs text-amber-100" data-testid="studio-problem">
+        <p role="alert" className="mt-2 text-xs text-amber-100" data-testid="studio-problem">
           {problem}
         </p>
       )}

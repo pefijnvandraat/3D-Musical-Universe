@@ -1,8 +1,7 @@
 """Local audio bridge: reads every input channel of an audio interface on this computer.
 
-Browsers on Windows give a web page at most two input channels, so an
-interface with 8 or 18 inputs cannot be shown channel by channel from the
-browser alone. The bridge opens the interface through PortAudio
+Some browser and driver combinations expose only mono or stereo even on
+larger interfaces. The bridge opens the interface through PortAudio
 (python-sounddevice) inside the local service and streams the raw channels to
 the browser on the same computer over a WebSocket.
 

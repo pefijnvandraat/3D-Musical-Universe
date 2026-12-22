@@ -19,8 +19,9 @@ export interface StudioAssignment {
 /** Kinds a studio channel can be shown as (the "mix" kind is for whole songs). */
 export const STUDIO_KINDS: readonly StemKind[] = ['vocals', 'drums', 'bass', 'guitar', 'piano', 'strings', 'other']
 
-/** Highest number of parts: the Universe draws up to 16 instruments. */
-export const MAX_STUDIO_PARTS = 16
+/** Web Audio's channel limit, also used by the local bridge. */
+export const MAX_STUDIO_PARTS = 32
+export const PROVISIONAL_CHANNELS = 2
 
 const NAME_HINTS: [RegExp, StemKind][] = [
   [/vocal|vox|voice|sing/i, 'vocals'],
@@ -45,9 +46,10 @@ const SIDE = /\s*(left|right|\bL\b|\bR\b)\s*$/i
  */
 export function defaultAssignments(channels: number, names: readonly string[] | null = null): StudioAssignment[] {
   const out: StudioAssignment[] = []
-  for (let ch = 0; ch < channels && out.length < MAX_STUDIO_PARTS; ch++) {
+  const count = Math.min(channels, MAX_STUDIO_PARTS)
+  for (let ch = 0; ch < count; ch++) {
     const name = names?.[ch]?.trim()
-    const next = names?.[ch + 1]?.trim()
+    const next = ch + 1 < count ? names?.[ch + 1]?.trim() : undefined
     if (name && next && /left$|\bL$/i.test(name) && /right$|\bR$/i.test(next) && name.replace(SIDE, '') === next.replace(SIDE, '')) {
       const label = name.replace(SIDE, '')
       out.push({ id: `p${out.length + 1}`, label, kind: kindFromName(label), left: ch, right: ch + 1 })
@@ -64,6 +66,16 @@ export function nextAssignmentId(list: readonly StudioAssignment[]): string {
   let n = list.length + 1
   while (list.some((a) => a.id === `p${n}`)) n++
   return `p${n}`
+}
+
+/** Keep manual names, pairs and removals; add only newly discovered inputs. */
+export function resizeMapping(list: StudioAssignment[], previous: number, count: number): StudioAssignment[] {
+  const kept = list.filter((a) => a.left < count && (a.right === null || a.right < count))
+  if (!kept.length) return defaultAssignments(count)
+  for (let ch = previous; ch < count && kept.length < MAX_STUDIO_PARTS; ch++) {
+    kept.push({ id: nextAssignmentId(kept), label: `Input ${ch + 1}`, kind: 'other', left: ch, right: null })
+  }
+  return kept
 }
 
 export function describeAssignmentChannels(a: Pick<StudioAssignment, 'left' | 'right'>): string {

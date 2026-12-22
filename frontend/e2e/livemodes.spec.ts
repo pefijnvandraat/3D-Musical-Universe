@@ -1,6 +1,6 @@
 import { expect, test, type Page, type WebSocketRoute } from '@playwright/test'
 import { engine, features, openApp, probe } from './helpers'
-import { DESK, installFakeInputs, live, mic, type FakeDevice } from './fakeInputs'
+import { DESK, MIC, installFakeInputs, live, mic, type FakeDevice } from './fakeInputs'
 
 /**
  * Live Mix, Live AI and Live Studio. Browser input comes from the fake
@@ -8,7 +8,7 @@ import { DESK, installFakeInputs, live, mic, type FakeDevice } from './fakeInput
  * replaced by deterministic mocks of its WebSocket protocol, so these tests
  * check the page: capture, streaming, synchronised playout of the parts,
  * channel mapping, fallbacks and cleanup. The real service has its own tests
- * (backend/tests/test_live.py), including one with the real Demucs model.
+ * (backend/tests/test_live.py), including one with the real Open-Unmix HQ model.
  */
 
 interface SpectrumInfo {
@@ -34,7 +34,7 @@ function health(overrides: { liveAi?: Record<string, unknown>; bridge?: Record<s
     default_model: 'htdemucs',
     max_upload_mb: 200,
     supported_extensions: ['wav', 'mp3'],
-    live_ai: { available: true, model: 'htdemucs', model_label: 'Four stems (faster)', reason: null, ...overrides.liveAi },
+    live_ai: { available: true, model: 'umxhq', model_label: 'Open-Unmix HQ', reason: null, ...overrides.liveAi },
     bridge: { available: true, reason: null, simulated: true, asio: false, host_apis: ['Test'], ...overrides.bridge },
   }
 }
@@ -83,7 +83,7 @@ interface AiMockState {
   firstStart: number | null
 }
 
-/** Same sources as htdemucs. The mock "separates" by scaling the input, so each part's level is known. */
+/** Same sources as UMX-HQ. The mock "separates" by scaling the input, so each part's level is known. */
 const AI_SOURCES = ['drums', 'bass', 'other', 'vocals']
 const AI_SHARE: Record<string, number> = { drums: 0, bass: 0.5, other: 0, vocals: 1 }
 
@@ -120,7 +120,7 @@ async function mockLiveAi(page: Page, options: AiMockOptions = {}): Promise<AiMo
           ws.send(
             JSON.stringify({
               type: 'ready',
-              model: 'htdemucs',
+              model: 'umxhq',
               modelLabel: 'Test separator',
               sources: AI_SOURCES,
               sampleRate: state.sampleRate,
@@ -273,7 +273,7 @@ test.describe('Live modes', () => {
     const dialog = await openDialog(page)
     await dialog.getByTestId('live-mode-studio').check()
     await expect(dialog.getByTestId('studio-source-browser')).toBeChecked()
-    await expect(dialog.getByTestId('studio-mapping')).toContainText('This input has 2 channels')
+    await expect(dialog.getByTestId('studio-mapping')).toContainText('Start to detect the channels')
     await dialog.getByLabel('Instrument 1 name').fill('Bass DI')
     await dialog.getByLabel('Instrument 1 shown as').selectOption('bass')
     await dialog.getByLabel('Instrument 2 name').fill('Lead vocal')
@@ -309,6 +309,46 @@ test.describe('Live modes', () => {
     await page.getByTestId('live-stop').click()
     await expect(page.getByTestId('live-transport')).toHaveCount(0)
     expect(await mic<number>(page, 'liveTracks')).toBe(0)
+  })
+
+  test('Live Studio reads four distinct browser channels, retains a remap on restart and switches to mono', async ({ page }) => {
+    const quad: FakeDevice = { ...TWO_CHANNELS, id: 'quad', label: 'Simulated four-channel desk', channels: 4, extraFrequencies: [440, 660] }
+    await installFakeInputs(page, { devices: [quad, MIC] })
+    await mockHealth(page)
+    await openApp(page)
+    const dialog = await openDialog(page)
+    await dialog.getByTestId('live-mode-studio').check()
+    await dialog.getByLabel('Instrument 1 name').fill('Lead')
+    await dialog.getByTestId('live-start').press('Enter')
+    await expect(page.getByTestId('live-detail')).toHaveText(`${quad.label} - 4 channels`)
+    expect(await mic(page, 'calls')).toMatchObject([{ audio: { channelCount: { ideal: 32 } } }])
+    await viewButton(page, 'Spectrum').click()
+    await expect.poll(async () => (await live(page)).channelLevels?.length).toBe(4)
+    for (const [i, hz] of [220, 880, 440, 660].entries()) await expectPeakNear(page, `p${i + 1}`, hz)
+    await page.getByTestId('live-settings').click()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect.poll(() => dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+    await expect(dialog.getByLabel('Instrument 1 name')).toHaveValue('Lead')
+    await dialog.getByLabel('Instrument 1 input').selectOption('3')
+    await dialog.getByTestId('studio-apply').press('Enter')
+    await page.keyboard.press('Escape')
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await expectPeakNear(page, 'p1', 660)
+    await page.getByTestId('live-stop').click()
+    expect(await mic(page, 'liveTracks')).toBe(0)
+    await openDialog(page)
+    await expect(dialog.getByLabel('Instrument 1 input')).toHaveValue('3')
+    await dialog.getByTestId('live-start').click()
+    await expectPeakNear(page, 'p1', 660)
+    await page.getByTestId('live-settings').click()
+    await dialog.getByTestId('live-device').selectOption(MIC.id)
+    await expect(dialog.getByTestId('studio-apply')).toHaveCount(0)
+    await dialog.getByTestId('live-switch').click()
+    await expect.poll(async () => (await live(page)).active?.channels).toBe(1)
+    expect((await live(page)).appliedAssignments).toHaveLength(1)
+    await expectPeakNear(page, 'p1', MIC.freq)
+    await page.getByTestId('live-stop').click()
+    expect(await mic(page, 'liveTracks')).toBe(0)
   })
 
   test('Live Studio through the local audio bridge shows every channel of an 8-channel interface', async ({ page }) => {
@@ -365,7 +405,7 @@ test.describe('Live modes', () => {
     await openApp(page)
     const dialog = await openDialog(page)
     await dialog.getByTestId('live-mode-ai').check()
-    await expect(dialog.getByTestId('live-ai-info')).toContainText('Four stems (faster)')
+    await expect(dialog.getByTestId('live-ai-info')).toContainText('Open-Unmix HQ')
     await expect(dialog.getByTestId('live-explainer')).toContainText('127.0.0.1')
     await dialog.getByTestId('live-start').click()
     await expect.poll(async () => (await live(page)).ai?.phase).toBe('running')
@@ -391,9 +431,25 @@ test.describe('Live modes', () => {
         __fakeMic: { setLevel: (v: number) => void }
         __MU3D__: { read: (k: string) => unknown }
       }
-      const read = () => {
-        const l = w.__MU3D__.read('live') as { levels: { peakDb: number } | null; partLevels: Record<string, number> | null }
-        return { input: l.levels?.peakDb ?? -200, parts: l.partLevels ?? {} }
+      const read = () => w.__MU3D__.read('live') as {
+        levels: { peakDb: number }
+        partLevels: Record<string, number>
+        ai: { delaySeconds: number; unsentBlocks: number; lateChunks: number }
+      }
+      // A dropped block from 3D startup also sounds like silence. Let any gaps
+      // pass through the delay before measuring our deliberate falling edge.
+      const deadline = performance.now() + 10000
+      let stableSince = performance.now()
+      let previous = read().ai
+      for (;;) {
+        await new Promise((r) => requestAnimationFrame(r))
+        const { ai, partLevels } = read()
+        const now = performance.now()
+        if (now > deadline) throw new Error('No continuous Live AI tone before the sync measurement')
+        if (ai.unsentBlocks !== previous.unsentBlocks || ai.lateChunks !== previous.lateChunks ||
+            partLevels.vocals < -60 || partLevels.bass < -60) stableSince = now
+        if (now - stableSince >= ai.delaySeconds * 1000) break
+        previous = ai
       }
       const t0 = performance.now()
       w.__fakeMic.setLevel(0)
@@ -401,10 +457,10 @@ test.describe('Live modes', () => {
       while (performance.now() - t0 < 5000 && Object.keys(times).length < 3) {
         await new Promise((r) => requestAnimationFrame(r))
         const now = performance.now() - t0
-        const r = read()
-        if (times.input === undefined && r.input < -60) times.input = now
-        if (times.vocals === undefined && (r.parts.vocals ?? -200) < -60) times.vocals = now
-        if (times.bass === undefined && (r.parts.bass ?? -200) < -60) times.bass = now
+        const { levels, partLevels } = read()
+        if (times.input === undefined && levels.peakDb < -60) times.input = now
+        if (times.vocals === undefined && partLevels.vocals < -60) times.vocals = now
+        if (times.bass === undefined && partLevels.bass < -60) times.bass = now
       }
       return times
     })
@@ -453,13 +509,13 @@ test.describe('Live modes', () => {
 
   test('without the AI model, Live AI explains why and never asks for the microphone', async ({ page }) => {
     await installFakeInputs(page)
-    await mockHealth(page, health({ liveAi: { available: false, reason: 'Demucs is not installed. Run start.ps1 to install it.' } }))
+    await mockHealth(page, health({ liveAi: { available: false, reason: 'PyTorch is not installed. Run start.ps1 to install it.' } }))
     await openApp(page)
     const dialog = await openDialog(page)
     await dialog.getByTestId('live-mode-ai').check()
-    await expect(dialog.getByTestId('live-mode')).toContainText('Not available now: Demucs is not installed.')
+    await expect(dialog.getByTestId('live-mode')).toContainText('Not available now: PyTorch is not installed.')
     await expect(dialog.getByTestId('live-start')).toBeDisabled()
-    await expect(dialog.getByTestId('live-start-problem')).toContainText('Demucs is not installed')
+    await expect(dialog.getByTestId('live-start-problem')).toContainText('PyTorch is not installed')
     // Live Mix still works.
     await dialog.getByTestId('live-mode-mix').check()
     await expect(dialog.getByTestId('live-start')).toBeEnabled()
@@ -485,6 +541,7 @@ test.describe('Live modes', () => {
     await dialog.getByTestId('live-switch').click()
     await expect.poll(async () => (await live(page)).active?.mode).toBe('mix')
     await expect.poll(() => ai.closed).toBe(1)
+    await expect(page.getByTestId('live-ai-status')).toHaveCount(0)
     expect(await mic<number>(page, 'liveTracks')).toBe(1)
 
     // Mix -> Studio through the bridge: the browser input is released.

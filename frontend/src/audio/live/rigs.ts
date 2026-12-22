@@ -11,9 +11,10 @@
 import { ANALYSER_FFT_SIZE, configureAnalyser, createStereoBus, createStereoTap, disconnectAll, rmsAndPeakDb } from '../graph'
 import type { SpectrumSource, StereoTap } from '../graph'
 import type { StemDescriptor } from '../types'
+import { cancelStudioFrames } from './LiveCapture'
 import type { OutputChunk } from './protocol'
 import { PlayoutScheduler } from './scheduler'
-import { assignmentDescriptor, describeAssignmentChannels, type StudioAssignment } from './studio'
+import { assignmentDescriptor, describeAssignmentChannels, MAX_STUDIO_PARTS, type StudioAssignment } from './studio'
 
 export type LiveMode = 'mix' | 'ai' | 'studio'
 
@@ -110,7 +111,7 @@ export class MixRig implements LiveRig {
 // Studio --------------------------------------------------------------------------
 
 export type StudioInput =
-  | { kind: 'browser'; stream: MediaStream; channels: number | null }
+  | { kind: 'browser'; stream: MediaStream; channels: number | null; frames?: ReadableStreamDefaultReader<AudioData> }
   | { kind: 'bridge'; channels: number; sampleRate: number }
 
 /** Bridge audio waits this long before playing into the analysers, to absorb network jitter. */
@@ -123,8 +124,9 @@ export class StudioRig implements LiveRig {
   readonly inputTap: StereoTap
   parts: LivePart[] = []
   assignments: StudioAssignment[] = []
-  /** Bridge audio only. */
+  /** Bridge and direct browser frames use the same bounded playout clock. */
   readonly scheduler: PlayoutScheduler | null
+  private readonly frames?: ReadableStreamDefaultReader<AudioData>
   private readonly ctx: AudioContext
   private readonly input: AudioNode
   private readonly splitter: ChannelSplitterNode
@@ -143,20 +145,26 @@ export class StudioRig implements LiveRig {
   constructor(ctx: AudioContext, input: StudioInput, assignments: StudioAssignment[]) {
     this.ctx = ctx
     this.source = input.kind
-    const count = input.kind === 'browser' ? Math.max(1, Math.min(input.channels ?? 2, 32)) : input.channels
-    this.inputChannels = input.kind === 'browser' ? input.channels : input.channels
+    const count = Math.min(input.channels ?? 1, MAX_STUDIO_PARTS)
+    this.inputChannels = input.channels
     this.mixBus = createStereoBus(ctx)
     this.mixTap = createStereoTap(ctx, 2)
     this.mixBus.connect(this.mixTap.input)
     this.fixedNodes.push(this.mixBus, ...this.mixTap.nodes)
-    if (input.kind === 'browser') {
+    if (input.kind === 'browser' && !input.frames) {
       const source = ctx.createMediaStreamSource(input.stream)
-      const { tap, nodes } = tapStream(ctx, source, input.channels)
       this.input = source
-      this.inputTap = tap
-      this.fixedNodes.push(source, ...nodes)
+      this.fixedNodes.push(source)
+      if (count <= 2) {
+        const { tap, nodes } = tapStream(ctx, source, count)
+        this.inputTap = tap
+        this.fixedNodes.push(...nodes)
+      } else {
+        this.inputTap = this.mixTap
+      }
       this.scheduler = null
     } else {
+      if (input.kind === 'browser') this.frames = input.frames
       const bus = ctx.createGain()
       bus.channelCount = count
       bus.channelCountMode = 'explicit'
@@ -218,25 +226,53 @@ export class StudioRig implements LiveRig {
     }
   }
 
+  async readFrames(): Promise<void> {
+    if (!this.frames) return
+    while (!this.disposed) {
+      const { value } = await this.frames.read()
+      if (!value) {
+        if (this.disposed) return
+        throw new Error('The browser stopped delivering audio.')
+      }
+      try {
+        if (this.disposed) return
+        if (Math.min(value.numberOfChannels, MAX_STUDIO_PARTS) !== this.channelCount)
+          throw new Error('The input channel count changed. Restart Live Studio.')
+        const buffer = this.ctx.createBuffer(this.channelCount, value.numberOfFrames, value.sampleRate)
+        for (let ch = 0; ch < this.channelCount; ch++) {
+          value.copyTo(buffer.getChannelData(ch), { planeIndex: ch, format: 'f32-planar' })
+        }
+        this.schedule(buffer, value.numberOfFrames / value.sampleRate)
+      } finally {
+        value.close()
+      }
+    }
+  }
+
   /** Bridge audio: one block of every channel, in order. */
   pushBlock(channels: Float32Array[], sampleRate: number): void {
     if (this.disposed || !this.scheduler || channels.length === 0) return
     const frames = channels[0].length
     if (frames === 0) return
+    const count = Math.min(channels.length, this.channelCount)
+    const buffer = this.ctx.createBuffer(count, frames, sampleRate)
+    for (let c = 0; c < count; c++) buffer.copyToChannel(channels[c] as Float32Array<ArrayBuffer>, c)
+    this.schedule(buffer, frames / sampleRate)
+  }
+
+  private schedule(buffer: AudioBuffer, duration: number): void {
+    if (!this.scheduler || this.ctx.state !== 'running') return
     const now = this.ctx.currentTime
-    if (this.origin === null) this.origin = now
-    const duration = frames / sampleRate
+    // A bounded source queue can lose blocks during a stall. Re-anchor after
+    // a gap rather than scheduling every future block in the past.
+    if (this.origin === null || Math.abs(this.origin + this.timeline - now) > 1) {
+      this.origin = now
+      this.timeline = 0
+    }
     const placed = this.scheduler.place(this.origin, this.timeline, duration, now)
     this.timeline += duration
     this.blocks++
     if (!placed) return
-    const count = Math.min(channels.length, this.channelCount)
-    const buffer = this.ctx.createBuffer(count, frames, sampleRate)
-    for (let c = 0; c < count; c++) buffer.copyToChannel(channels[c] as Float32Array<ArrayBuffer>, c)
-    this.play(buffer, placed.when, placed.offset)
-  }
-
-  private play(buffer: AudioBuffer, when: number, offset: number): void {
     const src = this.ctx.createBufferSource()
     src.buffer = buffer
     src.connect(this.input)
@@ -245,7 +281,7 @@ export class StudioRig implements LiveRig {
       this.playing.delete(src)
     }
     this.playing.add(src)
-    src.start(when, offset)
+    src.start(placed.when, placed.offset)
   }
 
   spectrumSources(): SpectrumSource[] {
@@ -279,6 +315,7 @@ export class StudioRig implements LiveRig {
 
   dispose(): void {
     this.disposed = true
+    if (this.frames) cancelStudioFrames(this.frames)
     for (const src of this.playing) {
       src.onended = null
       try {
@@ -307,7 +344,12 @@ class Mu3dCapture extends AudioWorkletProcessor {
     this.filled = 0
     this.start = 0
     this.running = true
-    this.port.onmessage = (event) => { if (event.data === 'stop') this.running = false }
+    this.pending = 0
+    this.skipped = 0
+    this.port.onmessage = ({ data }) => {
+      if (data === 'stop') this.running = false
+      if (data === 'ack') this.pending--
+    }
   }
   process(inputs) {
     if (!this.running) return false
@@ -323,9 +365,14 @@ class Mu3dCapture extends AudioWorkletProcessor {
     }
     this.filled += frames
     if (this.filled >= this.size) {
-      this.port.postMessage({ start: this.start, left: this.left, right: this.right }, [this.left.buffer, this.right.buffer])
-      this.left = new Float32Array(this.size)
-      this.right = new Float32Array(this.size)
+      if (this.pending < 8) {
+        this.pending++
+        this.port.postMessage({ start: this.start, left: this.left, right: this.right, skipped: this.skipped }, [this.left.buffer, this.right.buffer])
+        this.left = new Float32Array(this.size)
+        this.right = new Float32Array(this.size)
+      } else {
+        this.skipped++
+      }
       this.filled = 0
     }
     return true
@@ -377,6 +424,7 @@ export class AiRig implements LiveRig {
   private disposed = false
   chunks = 0
   capturedBlocks = 0
+  skippedBlocks = 0
 
   constructor(
     ctx: AudioContext,
@@ -403,8 +451,11 @@ export class AiRig implements LiveRig {
     pull.fftSize = 32
     source.connect(this.capture)
     this.capture.connect(pull)
-    this.capture.port.onmessage = (event: MessageEvent<{ start: number; left: Float32Array; right: Float32Array }>) =>
+    this.capture.port.onmessage = (event: MessageEvent<{ start: number; left: Float32Array; right: Float32Array; skipped: number }>) => {
+      this.capture.port.postMessage('ack')
+      this.skippedBlocks = event.data.skipped
       this.onCaptured(event.data)
+    }
     this.mixTap = createStereoTap(ctx, 2)
     const mixBus = createStereoBus(ctx)
     mixBus.connect(this.mixTap.input)
@@ -489,6 +540,7 @@ export class AiRig implements LiveRig {
       delaySeconds: round(s.delay),
       chunks: this.chunks,
       capturedBlocks: this.capturedBlocks,
+      skippedBlocks: this.skippedBlocks,
       lateChunks: s.lateBlocks,
       lateSeconds: round(s.lateSeconds),
       droppedChunks: s.droppedBlocks,

@@ -1,6 +1,6 @@
 """Near-real-time separation of a live stereo input, one window at a time.
 
-Demucs has no streaming mode, so the input is cut into overlapping windows:
+Open-Unmix HQ uses future context, so the input is cut into overlapping windows:
 
     every `hop` seconds the newest `window` seconds are separated, and only the
     part that ends `margin` seconds before the window end is kept.

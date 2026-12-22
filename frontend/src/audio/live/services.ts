@@ -7,11 +7,19 @@
  * Both talk only to the service that served this page (or the development
  * proxy in front of it). Nothing is recorded or stored.
  */
-import { decodeBridgeBlock, decodeOutputChunk, encodeInputBlock, type BridgeBlock, type OutputChunk } from './protocol'
+import { decodeBridgeBlock, decodeOutputChunk, encodeInputBlock, type BridgeBlock, type OutputChunk } from './protocol.ts'
 
 export type SocketFactory = (url: string) => WebSocket
 
+export function localServiceProblem(hostname = window.location.hostname): string | null {
+  return ['127.0.0.1', 'localhost', '[::1]'].includes(hostname)
+    ? null
+    : 'For live audio services, open this app on this computer at http://127.0.0.1:8000.'
+}
+
 export function serviceSocketUrl(path: string): string {
+  const problem = localServiceProblem()
+  if (problem) throw new Error(problem)
   const { protocol, host } = window.location
   return `${protocol === 'https:' ? 'wss' : 'ws'}://${host}${path}`
 }
@@ -213,7 +221,7 @@ export class LiveAIClient {
         break
       case 'ready':
         this.readyInfo = {
-          model: text(m.model, 'htdemucs'),
+          model: text(m.model, 'umxhq'),
           modelLabel: text(m.modelLabel, text(m.model, 'AI model')),
           sources: Array.isArray(m.sources) ? m.sources.filter((s): s is string => typeof s === 'string') : [],
           sampleRate: num(m.sampleRate, 44100),
@@ -279,6 +287,8 @@ function toDevice(raw: unknown): BridgeDeviceInfo | null {
 
 /** Inputs the bridge can open. Throws an Error with a plain-language message. */
 export async function fetchBridgeDevices(signal?: AbortSignal): Promise<BridgeDeviceInfo[]> {
+  const problem = localServiceProblem()
+  if (problem) throw new Error(problem)
   let response: Response
   try {
     response = await fetch('/api/bridge/devices', { signal })

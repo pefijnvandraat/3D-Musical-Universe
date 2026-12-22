@@ -16,16 +16,18 @@ import { titleFromFileName, validateAudioFile } from '../audio/fileValidation'
 import {
   LiveCapture,
   browserEnvironment,
+  cancelStudioFrames,
   describeCaptureError,
   describeChannels,
   listInputs,
   liveSupportProblem,
+  openStudioFrames,
   type LiveEnvironment,
   type LiveSession,
 } from '../audio/live/LiveCapture'
 import { AiRig, MixRig, StudioRig, loadCaptureWorklet, type LiveMode, type LiveRig } from '../audio/live/rigs'
-import { BridgeClient, LiveAIClient, fetchBridgeDevices } from '../audio/live/services'
-import { defaultAssignments, mappingProblem } from '../audio/live/studio'
+import { BridgeClient, LiveAIClient, fetchBridgeDevices, localServiceProblem } from '../audio/live/services'
+import { MAX_STUDIO_PARTS, PROVISIONAL_CHANNELS, mappingProblem, resizeMapping } from '../audio/live/studio'
 import { STEM_LABELS, toStemKind, type LoadedStem, type StemDescriptor } from '../audio/types'
 import { useLiveStore, type StudioSource } from '../state/liveStore'
 import { usePlayerStore, type TrackInfo } from '../state/playerStore'
@@ -349,17 +351,20 @@ const SERVICE_OLD = 'This version of the local service does not have this featur
 
 /** Why Live AI cannot start, or null when it can. Nothing here asks for the microphone. */
 export function liveAiProblem(health: HealthDto | null = ui().health): string | null {
-  const browser = liveUnsupportedReason()
+  const browser = liveUnsupportedReason() ?? localServiceProblem()
   if (browser) return browser
   if (typeof AudioWorkletNode === 'undefined') return 'This browser cannot run the audio worklet that Live AI needs. Use Live Mix or Live Studio.'
   if (!health) return SERVICE_DOWN
   if (!health.live_ai) return SERVICE_OLD
-  return health.live_ai.available ? null : (health.live_ai.reason ?? 'The AI model is not available.')
+  if (!health.live_ai.available) return health.live_ai.reason ?? 'The AI model is not available.'
+  return health.live_ai.model === 'umxhq' ? null : 'Restart the updated local service to use Open-Unmix HQ for Live AI.'
 }
 
 /** Why the chosen Studio source cannot start, or null when it can. */
 export function studioSourceProblem(source: StudioSource, health: HealthDto | null = ui().health): string | null {
   if (source === 'browser') return liveUnsupportedReason()
+  const problem = localServiceProblem()
+  if (problem) return problem
   if (!health) return SERVICE_DOWN
   if (!health.bridge) return SERVICE_OLD
   return health.bridge.available ? null : (health.bridge.reason ?? 'The local audio bridge is not available.')
@@ -480,7 +485,7 @@ export async function startLive(): Promise<void> {
     return
   }
   if (mode === 'studio') {
-    const mappingIssue = mappingProblem(s.assignments, 2)
+    const mappingIssue = mappingProblem(s.assignments, s.browserChannels ?? PROVISIONAL_CHANNELS)
     if (mappingIssue) {
       live().setError('mapping', mappingIssue)
       reportLiveProblem(mappingIssue)
@@ -492,6 +497,8 @@ export async function startLive(): Promise<void> {
   const resumed = ctx.state === 'running' ? Promise.resolve() : ctx.resume().catch(() => undefined)
   watchDevices()
   closeServices()
+  capture.close()
+  clearLiveTrack()
   const token = ++liveToken
   live().setRequesting()
   if (mode === 'ai') {
@@ -507,7 +514,7 @@ export async function startLive(): Promise<void> {
   }
   let session: LiveSession | null
   try {
-    session = await capture.open(deviceId)
+    session = await capture.open(deviceId, mode === 'studio')
   } catch (err) {
     const error = describeCaptureError(err, deviceId !== '')
     // When switching, the previous input was already released.
@@ -518,11 +525,13 @@ export async function startLive(): Promise<void> {
   }
   if (!session) return
   await resumed
+  if (capture.session !== session || token !== liveToken) return
   if (mode === 'ai') {
     try {
       await loadCaptureWorklet(ctx)
     } catch {
-      if (capture.session === session) capture.close()
+      if (capture.session !== session || token !== liveToken) return
+      capture.close()
       clearLiveTrack()
       const message = 'This browser could not start the audio worklet that Live AI needs. Use Live Mix or Live Studio.'
       live().setError('unsupported', message)
@@ -531,18 +540,44 @@ export async function startLive(): Promise<void> {
     }
   }
   if (capture.session !== session || token !== liveToken) return
-  const channelText = describeChannels(session.channels)
+  let channelText = describeChannels(session.channels)
   if (mode === 'studio') {
-    const count = Math.max(1, Math.min(session.channels ?? 2, 2))
-    let mapping = live().assignments
-    if (mappingProblem(mapping, count)) {
-      mapping = defaultAssignments(count)
-      live().setAssignments(mapping)
-      ui().pushToast('info', `This input has ${count} channel${count === 1 ? '' : 's'}, so the channel mapping was reset. Open Input settings to change it.`)
+    const failed = (error: unknown) => {
+      if (token !== liveToken || capture.session !== session) return
+      capture.close()
+      clearLiveTrack()
+      const reason = error instanceof Error ? error.message : 'Could not read the input channels.'
+      const message = `Live Studio stopped. ${reason} Try the local audio bridge.`
+      live().setError('unknown', message)
+      reportLiveProblem(message)
     }
-    const rig = new StudioRig(ctx, { kind: 'browser', stream: session.stream, channels: session.channels }, mapping)
-    installLive(rig, rig.parts.map((p) => p.desc), `${LIVE_MODE_NAMES.studio} - ${session.label} - ${channelText}`)
-    live().setAppliedAssignments(mapping.map((a) => ({ ...a })))
+    let frames: Awaited<ReturnType<typeof openStudioFrames>> = null
+    try {
+      frames = await openStudioFrames(session)
+      if (capture.session !== session || token !== liveToken) {
+        if (frames) cancelStudioFrames(frames.reader)
+        return
+      }
+      const width = frames?.channels ?? session.channels
+      session.channels = width === null ? null : Math.min(width, MAX_STUDIO_PARTS)
+      const count = session.channels ?? 1
+      channelText = describeChannels(session.channels, true)
+      const previous = s.browserChannels ?? PROVISIONAL_CHANNELS
+      const mapping = resizeMapping(s.assignments, previous, count)
+      const rig = new StudioRig(ctx, { kind: 'browser', stream: session.stream, channels: session.channels, frames: frames?.reader }, mapping)
+      installLive(rig, rig.parts.map((p) => p.desc), `${LIVE_MODE_NAMES.studio} - ${session.label} - ${channelText}`)
+      live().setAssignments(mapping)
+      live().setAppliedAssignments(mapping.map((a) => ({ ...a })))
+      if (!frames && count > 2)
+        ui().pushToast('info', `The browser reports ${count} channels but may mix them together. Check each input separately or use the local audio bridge.`)
+      else if (width === null || count !== previous || width > count)
+        ui().pushToast('info', `Live Studio: ${channelText}. Check the mapping and meters in Input settings. Try the bridge for missing inputs.`)
+      void rig.readFrames().catch(failed)
+    } catch (error) {
+      failed(error)
+      if (frames) cancelStudioFrames(frames.reader)
+      return
+    }
   } else {
     installLive(new MixRig(ctx, session.stream, session.channels, LIVE_STEM), [LIVE_STEM], `${LIVE_MODE_NAMES[mode]} - ${session.label} - ${channelText}`)
   }
@@ -613,7 +648,7 @@ function startAi(session: LiveSession, token: number): void {
     chunk: (chunk) => {
       if (!rig || !current()) return
       rig.pushChunk(chunk, client.ready?.sampleRate ?? 44100)
-      live().patchAi({ delaySeconds: rig.delaySeconds, lateChunks: rig.scheduler.lateBlocks, unsentBlocks: client.unsentBlocks })
+      live().patchAi({ delaySeconds: rig.delaySeconds, lateChunks: rig.scheduler.lateBlocks, unsentBlocks: client.unsentBlocks + rig.skippedBlocks })
     },
     stats: (stats) => {
       if (current()) live().patchAi({ skippedSeconds: stats.skippedSeconds, droppedChunks: stats.droppedChunks, forwardSeconds: stats.forwardSeconds })
@@ -717,7 +752,9 @@ async function startBridge(): Promise<void> {
 export function applyStudioMapping(): string | null {
   const rig = audioEngine.liveRig
   if (!(rig instanceof StudioRig)) return 'Live Studio is not running.'
-  const assignments = live().assignments
+  const { assignments, studioSource, active, selectedDeviceId, bridgeDeviceId } = live()
+  if (active?.studioSource !== studioSource || active.deviceId !== (studioSource === 'bridge' ? bridgeDeviceId : selectedDeviceId))
+    return 'Switch to the selected input before applying this mapping.'
   const problem = mappingProblem(assignments, rig.channelCount)
   if (problem) return problem
   rig.remap(assignments)

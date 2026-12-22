@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type { LiveDevice, LiveErrorKind } from '../audio/live/LiveCapture'
 import type { LiveMode } from '../audio/live/rigs'
 import type { AiReady, BridgeDeviceInfo } from '../audio/live/services'
-import { defaultAssignments, type StudioAssignment } from '../audio/live/studio'
+import { defaultAssignments, PROVISIONAL_CHANNELS, type StudioAssignment } from '../audio/live/studio'
 
 export type { LiveMode }
 
@@ -14,7 +14,7 @@ export type { LiveMode }
  */
 export type LiveStatus = 'idle' | 'requesting' | 'live' | 'stopped' | 'disconnected' | 'error'
 
-/** Live Studio reads the browser input (up to 2 channels) or the local audio bridge (every channel). */
+/** Both sources expose only the inputs their driver and capture path deliver. */
 export type StudioSource = 'browser' | 'bridge'
 
 export interface ActiveInput {
@@ -56,6 +56,7 @@ interface LiveState {
   labelled: boolean
   /** '' means the browser's default input. */
   selectedDeviceId: string
+  browserChannels: number | null
   active: ActiveInput | null
   /** The system paused the input without ending it. */
   muted: boolean
@@ -92,10 +93,17 @@ interface LiveState {
 }
 
 /** Studio mapping for a fresh choice of input: one part per channel, named by the device when it can. */
-function mappingFor(source: StudioSource, devices: BridgeDeviceInfo[], deviceId: string): StudioAssignment[] {
-  if (source === 'browser') return defaultAssignments(2)
+function mappingFor(devices: BridgeDeviceInfo[], deviceId: string): StudioAssignment[] {
   const device = devices.find((d) => d.id === deviceId)
   return device ? defaultAssignments(device.channels, device.channelNames) : []
+}
+
+function chooseBrowser(s: LiveState, selectedDeviceId: string): Partial<LiveState> {
+  if (selectedDeviceId === s.selectedDeviceId) return {}
+  const running = s.active?.studioSource === 'browser' && s.active.deviceId === selectedDeviceId
+  const browserChannels = running ? (s.active?.channels ?? 1) : null
+  const mapping = running && s.appliedAssignments ? s.appliedAssignments : defaultAssignments(PROVISIONAL_CHANNELS)
+  return { selectedDeviceId, browserChannels, assignments: s.studioSource === 'browser' ? mapping : s.assignments }
 }
 
 export const useLiveStore = create<LiveState>()((set) => ({
@@ -105,12 +113,13 @@ export const useLiveStore = create<LiveState>()((set) => ({
   devices: [],
   labelled: false,
   selectedDeviceId: '',
+  browserChannels: null,
   active: null,
   muted: false,
   dialogOpen: false,
   mode: 'mix',
   studioSource: 'browser',
-  assignments: defaultAssignments(2),
+  assignments: defaultAssignments(PROVISIONAL_CHANNELS),
   appliedAssignments: null,
   bridgeDevices: [],
   bridgeDeviceId: '',
@@ -118,20 +127,21 @@ export const useLiveStore = create<LiveState>()((set) => ({
   bridgeMessage: null,
   ai: null,
   setDialogOpen: (dialogOpen) => set({ dialogOpen }),
-  selectDevice: (selectedDeviceId) => set({ selectedDeviceId }),
+  selectDevice: (id) => set((s) => chooseBrowser(s, id)),
   setDevices: (devices, labelled) =>
     set((s) => ({
       devices,
       labelled,
       // Keep the choice only while that device still exists.
-      selectedDeviceId: devices.some((d) => d.id === s.selectedDeviceId) ? s.selectedDeviceId : '',
+      ...(!devices.some((d) => d.id === s.selectedDeviceId) ? chooseBrowser(s, '') : {}),
     })),
-  setRequesting: () => set({ status: 'requesting', message: null, errorKind: null }),
+  setRequesting: () => set({ status: 'requesting', message: null, errorKind: null, active: null, ai: null, appliedAssignments: null }),
   setLive: (active) =>
     set((s) => ({
       status: 'live',
       active,
       selectedDeviceId: active.studioSource === 'bridge' ? s.selectedDeviceId : active.deviceId,
+      browserChannels: active.studioSource === 'browser' ? (active.channels ?? 1) : s.browserChannels,
       message: null,
       errorKind: null,
       muted: false,
@@ -144,7 +154,14 @@ export const useLiveStore = create<LiveState>()((set) => ({
   setMuted: (muted) => set({ muted }),
   setMode: (mode) => set({ mode }),
   setStudioSource: (studioSource) =>
-    set((s) => ({ studioSource, assignments: mappingFor(studioSource, s.bridgeDevices, s.bridgeDeviceId) })),
+    set((s) => {
+      const id = studioSource === 'browser' ? s.selectedDeviceId : s.bridgeDeviceId
+      const running = s.active?.studioSource === studioSource && s.active.deviceId === id
+      const assignments = running && s.appliedAssignments
+        ? s.appliedAssignments
+        : studioSource === 'browser' ? defaultAssignments(s.browserChannels ?? PROVISIONAL_CHANNELS) : mappingFor(s.bridgeDevices, id)
+      return { studioSource, assignments }
+    }),
   setAssignments: (assignments) => set({ assignments }),
   setAppliedAssignments: (appliedAssignments) => set({ appliedAssignments }),
   setBridgeList: (bridgeList, devices, message = null) =>
@@ -158,13 +175,13 @@ export const useLiveStore = create<LiveState>()((set) => ({
         bridgeMessage: message,
         bridgeDevices: devices,
         bridgeDeviceId,
-        assignments: changed && s.studioSource === 'bridge' ? mappingFor('bridge', devices, bridgeDeviceId) : s.assignments,
+        assignments: changed && s.studioSource === 'bridge' ? mappingFor(devices, bridgeDeviceId) : s.assignments,
       }
     }),
   selectBridgeDevice: (bridgeDeviceId) =>
     set((s) => ({
       bridgeDeviceId,
-      assignments: s.studioSource === 'bridge' ? mappingFor('bridge', s.bridgeDevices, bridgeDeviceId) : s.assignments,
+      assignments: s.studioSource === 'bridge' ? mappingFor(s.bridgeDevices, bridgeDeviceId) : s.assignments,
     })),
   setAi: (ai) => set({ ai }),
   patchAi: (patch) => set((s) => (s.ai ? { ai: { ...s.ai, ...patch } } : {})),

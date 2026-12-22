@@ -14,6 +14,7 @@ from config import SUPPORTED_EXTENSIONS, Settings
 from models.schemas import BridgeInfo, HealthInfo, LiveAIInfo, ModelInfo, TrackInfo
 from processing import audio_io
 from processing.jobs import JobManager
+from separation import umxhq
 from separation.base import Separator
 
 router = APIRouter(prefix="/api")
@@ -43,8 +44,7 @@ def health(request: Request) -> HealthInfo:
     settings = _settings(request)
     separator = _separator(request)
     models = separator.models()
-    live_spec = next((m for m in models if m.id == settings.live_model), None)
-    ai_available = separator.available() and live_spec is not None
+    ai_available = separator.available() and settings.live_model == umxhq.MODEL_ID
     bridge = request.app.state.bridge.status()
     return HealthInfo(
         status="ok",
@@ -62,12 +62,12 @@ def health(request: Request) -> HealthInfo:
         live_ai=LiveAIInfo(
             available=ai_available,
             model=settings.live_model,
-            model_label=live_spec.label if live_spec else settings.live_model,
+            model_label=umxhq.LABEL if settings.live_model == umxhq.MODEL_ID else settings.live_model,
             reason=None
             if ai_available
             else "The AI model is not installed on the server."
             if not separator.available()
-            else f'The Live AI model "{settings.live_model}" is not known to the server.',
+            else 'Set MU3D_LIVE_MODEL to umxhq and restart the service.',
         ),
         bridge=BridgeInfo(
             available=bridge.available,

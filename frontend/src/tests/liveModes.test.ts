@@ -7,9 +7,15 @@ import {
   encodeOutputChunk,
 } from '../audio/live/protocol'
 import { PlayoutScheduler } from '../audio/live/scheduler'
-import { defaultAssignments, kindFromName, mappingProblem, nextAssignmentId } from '../audio/live/studio'
+import { localServiceProblem } from '../audio/live/services'
+import { defaultAssignments, kindFromName, mappingProblem, nextAssignmentId, resizeMapping } from '../audio/live/studio'
 
 describe('live binary formats', () => {
+  it('allows the live service only on loopback, not another computer or a lookalike name', () => {
+    for (const host of ['127.0.0.1', 'localhost', '[::1]']) expect(localServiceProblem(host)).toBeNull()
+    for (const host of ['localhost.example', '192.168.1.1', 'example.com']) expect(localServiceProblem(host)).toContain('127.0.0.1')
+  })
+
   it('writes the input block header the service expects', () => {
     const left = Float32Array.from([0.5, -0.25])
     const right = Float32Array.from([0.125, 1])
@@ -57,6 +63,17 @@ describe('playout scheduler', () => {
 })
 
 describe('studio channel mapping', () => {
+  it('maps all 32 channels, keeping labels, pairs and manual removals when the width changes', () => {
+    const pair = { ...defaultAssignments(2)[0], label: 'Keys', right: 1 }
+    const wide = resizeMapping([pair], 2, 32)
+    expect(wide).toHaveLength(31)
+    expect(wide.at(-1)?.left).toBe(31)
+    expect(mappingProblem(wide, 32)).toBeNull()
+    expect(defaultAssignments(32)).toHaveLength(32)
+    expect(resizeMapping([pair, wide[2]], 32, 4)).toEqual([pair, wide[2]])
+    expect(resizeMapping([pair], 32, 1)).toEqual(defaultAssignments(1))
+  })
+
   it('starts with one part per channel and does not guess instruments from the sound', () => {
     expect(defaultAssignments(2)).toEqual([
       { id: 'p1', label: 'Input 1', kind: 'other', left: 0, right: null },

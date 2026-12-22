@@ -25,7 +25,7 @@ class FakeSeparator:
 
     Each stem is a fixed share of the mix, so the stems add up to the input
     exactly. The guitar share is tiny, which must make the backend fold it
-    into "other". It only exists for tests; the app always uses Demucs.
+    into "other". The app uses Demucs for files and Open-Unmix HQ for live input.
     """
 
     SHARES = {"vocals": 0.4, "drums": 0.25, "bass": 0.2, "guitar": 0.001, "piano": 0.1, "other": 0.049}

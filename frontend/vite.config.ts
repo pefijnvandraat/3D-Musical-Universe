@@ -2,8 +2,10 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { localServiceProblem } from './src/audio/live/services.ts'
 
 const backendTarget = process.env.MU3D_BACKEND_URL ?? 'http://127.0.0.1:8000'
+if (localServiceProblem(new URL(backendTarget).hostname)) throw new Error('MU3D_BACKEND_URL must point to a local service.')
 
 // Same policy as the backend (backend/main.py): only this page may use an audio input.
 const securityHeaders = { 'Permissions-Policy': 'microphone=(self), camera=(), geolocation=(), display-capture=()' }

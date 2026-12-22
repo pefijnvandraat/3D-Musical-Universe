@@ -581,7 +581,7 @@ describe('Live AI rig', () => {
   }
 
   function capture(worklet: FakeWorklet, start: number) {
-    worklet.port.onmessage?.({ data: { start, left: new Float32Array(4096), right: new Float32Array(4096) } })
+    worklet.port.onmessage?.({ data: { start, left: new Float32Array(4096), right: new Float32Array(4096), skipped: 0 } })
   }
 
   it('sends input blocks on a timeline that starts at zero, and only after streaming starts', () => {
@@ -596,6 +596,7 @@ describe('Live AI rig', () => {
     capture(worklet, 441000 + 4096)
     capture(worklet, 441000 + 8192)
     expect(sent).toEqual([0, 4096])
+    expect(worklet.port.posted).toEqual(['ack', 'ack', 'ack'])
   })
 
   it('starts every separated part and the delayed input on the same sample', () => {

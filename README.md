@@ -28,7 +28,7 @@ Music Universe 3D turns a song into a living 3D galaxy. You upload a music file.
 - **Try it without the AI.** The *Demo signals* button plays a generated 32-second test piece with six separate parts. It is meant for checking how each shape responds. It does not replace AI separation of real music.
 - **See where each part sits in the mix.** The *Soundstage* view places every part by its stereo position, its frequency range and an estimated depth. See [Soundstage view](#soundstage-view).
 - **Read the frequency spectrum.** The *Spectrum* view shows a calibrated FFT spectrum from 20 Hz to 22 kHz in dBFS, for the whole signal or any single part or input channel, with a text readout and an octave-band table. It works for files, separated songs, the demo and every live mode. See [Spectrum view](#spectrum-view).
-- **Show a live input in three ways.** *Live Mix* shows a microphone, audio interface, mixing desk or DAW output as one mix. *Live AI* splits a stereo music input into vocals, drums, bass and other with the AI on this computer. *Live Studio* shows each channel of an audio interface as the instrument you name, also for interfaces with more than two channels through the local audio bridge. Live input is analysed only: never recorded, sent to another computer or played back. See [Live input](#live-input).
+- **Show a live input in three ways.** *Live Mix* shows a microphone, audio interface, mixing desk or DAW output as one mix. *Live AI* estimates vocals, drums, bass and other on this computer. *Live Studio* maps separate inputs to instruments you name, in the browser or through the local audio bridge. Live input is analysed only: never recorded, sent to another computer or played back. See [Live input](#live-input).
 
 | Separation in progress | Instrument selected | Harmonic Crystal preset |
 |---|---|---|
@@ -113,14 +113,14 @@ Checked in the browser tests with exactly known test files: a 1 kHz tone at -6 d
 | Mode | What it shows | Needs |
 |---|---|---|
 | **Live Mix** | The whole input as one mix | A browser with audio input |
-| **Live AI** | Vocals, drums, bass and other, separated live by the AI on this computer, a few seconds after the sound | A stereo music input and the local service with Demucs |
-| **Live Studio** | Each input channel as the instrument you name, for example from the direct outputs of a desk or a DAW | Up to 2 channels in the browser, or every channel through the local audio bridge |
+| **Live AI** | Vocals, drums, bass and other, separated on this computer, a few seconds after the sound | A stereo music input and the local service with Open-Unmix HQ |
+| **Live Studio** | Each input channel as the instrument you name, for example from the direct outputs of a desk or a DAW | Separate inputs through the browser or local bridge, up to 32 channels |
 
 | Live AI in the Universe | Live Studio through the audio bridge (simulated 8-channel interface) |
 |---|---|
 | ![Live AI: a stereo input separated into four parts while it plays](docs/images/live-ai.png) | ![Live Studio: eight channels mapped to seven instruments, with channel meters](docs/images/live-studio-bridge.png) |
 
-The screenshots use simulated inputs: a real song sent into the browser as a live audio stream, and the simulated interface of the audio bridge. The development machine has no audio interface.
+The screenshots use simulated inputs: a real song sent into the browser as a live audio stream, four independent test tones, and the simulated interface of the audio bridge. No physical audio interface was tested.
 
 **How it works**
 
@@ -142,24 +142,31 @@ The screenshots use simulated inputs: a real song sent into the browser as a liv
 
 ### Live AI
 
-Live AI runs the four-part Demucs model (`htdemucs`) on short overlapping windows of the input. The service measures how long one window takes on your computer when Live AI starts and chooses how often to separate, so that it keeps up. The parts are then played out exactly that far behind the input: all parts and the delayed whole input are placed on the same audio sample, so they stay in sync with each other.
+Live AI runs **Open-Unmix HQ** (`umxhq`) on overlapping four-second windows. The model needs both earlier and later sound to estimate each part. On Start the service measures the processing time and chooses how often to separate. The four parts and the delayed whole input start on the same audio sample. This is a delayed visual analysis, not an audio monitor.
 
-- **Delay.** Measured on the development machine (8 CPU threads, no GPU):
-  - The service alone: one 7.8-second window took 2.5 seconds, so it separated every 3.5 seconds and the parts would play **about 8 seconds** after the sound.
-  - In the app, with the browser drawing the 3D scene on the same processor (there is no graphics card, so Chromium used about 10 processor cores for drawing), one window took 6.7 to 9.8 seconds. That is too slow, so Live AI said so ("This computer needs 9.3 s to separate 7.8 s of audio, which is too slow for Live AI") and the input continued as Live Mix. Four instead of eight PyTorch threads did not help (9.8 seconds).
-  - In the app, with the browser limited to 4 of the 16 logical processors (standing in for a computer whose graphics card does the drawing): one window took 4.1 seconds, the service separated every 5.5 seconds, and the parts played **13.8 seconds** behind the sound. Over 110 seconds with a real song, no input was skipped, no result was dropped and one result arrived late.
-  - A GPU will be much faster, but this was **not measured**.
-- **When the computer is too slow** the service skips the oldest input instead of falling further behind, and the bar shows how many seconds were skipped. If results arrive late, the late part is cut and the delay grows a little. Input waiting to be sent is limited to about 3 seconds, and finished results waiting to be sent to 3; nothing grows without limit.
+- **Delay on the test computer** (8 PyTorch threads, no GPU): the real-model test took 0.94 s per 4 s window. In Chromium's Spectrum view, with a real song as a simulated stereo feed, the service measured 1.09 s per window and processed every 1.75 s. The first part appeared 11.7 s after Start including setup. The app scheduled the parts **4.73 s behind the sound**. In 74.2 s there were no skipped input blocks, dropped results or late results. This measures the software, not interface latency or separation quality.
+- **Rendering can compete with separation.** With Chromium drawing the 3D scene on the CPU, a window took 3.2 s in one run. That left too little room for overlap, so the app explained why and continued as Live Mix. For the Universe screenshot above, we started in Spectrum, limited the browser to four logical processors and switched to 3D. All four parts were active, but the delay grew to 12.9 s, with 8 input blocks skipped, 3 results dropped and 8 late. Try staying in Spectrum on a busy computer. GPU speed was not measured.
+- **When the computer falls behind** the worklet skips new input after eight unacknowledged blocks, the browser skips sends above about 1 MiB queued, and the service skips old windows and keeps at most three waiting results. Late results are trimmed or dropped, with a small increase in delay. The bar reports skips, drops and late results.
 - **If Live AI stops** (the service stops, the model fails, or the connection drops), the same input continues as Live Mix without asking for permission again.
 - **One Live AI session at a time.** Live AI does not start while a song is being separated, because both need the same processor.
-- **Licences.** The Demucs code is MIT licensed. The pretrained model weights are downloaded by Demucs from its authors the first time they are used and are not part of this repository. Their licence is not stated clearly; check the [Demucs repository](https://github.com/adefossez/demucs) before any commercial use. Open-Unmix was evaluated as an alternative but needs `torchaudio`, which does not match the installed PyTorch version.
+
+**Installation and licences.** Run `.\start.ps1` on Windows. Live AI uses PyTorch directly; no `torchaudio` or separate model server is needed. First use downloads about 143 MB from [the Open-Unmix HQ release on Zenodo](https://zenodo.org/records/3370489) into `%USERPROFILE%\.cache\torch\hub\checkpoints` by default. To prepare for offline use, run this from the project root after setup:
+
+```powershell
+cd backend
+.\.venv\Scripts\python -c "from separation.umxhq import load_window; load_window('cpu')"
+```
+
+The [Open-Unmix code](https://github.com/sigsep/open-unmix-pytorch/blob/master/LICENSE) and the **HQ v1.0.1 weights** by Fabian-Robert Stöter and Antoine Liutkus are MIT licensed. The [publisher's DOI metadata](https://api.datacite.org/dois/10.5281/zenodo.3370489) explicitly identifies the weights and lists MIT in `rightsList`. The files are `vocals-b62c91ce.pth`, `drums-9619578f.pth`, `bass-8d85a5bd.pth` and `other-b52fbbf7.pth`. They are not bundled. These terms do not cover other releases or grant rights to input music. If downloads or inference fail, use Live Mix or Live Studio.
 
 ### Live Studio and the local audio bridge
 
-Browsers give a web page at most two input channels: Chromium on Windows reduces larger interfaces to stereo. Live Studio therefore has two sources:
+Use separate channels from a desk, DAW or interface. A stereo mix alone does not contain the original individual tracks. Live Studio never copies it into extra channels.
 
-- **Browser input**: up to 2 channels, for example a stereo interface with a different instrument on each input.
+- **Browser input**: the first two choices before Start are provisional. Studio asks for the widest input available, up to 32 channels. After Start, open **Input settings** and check the individual meters. Newly discovered channels appear as additional rows. Valid names, pairs and removals survive restarting the same device. Some drivers give only mono or stereo. If the browser cannot read individual audio frames, it may mix several channels together or report more channels than carry sound. Check with a signal on one channel at a time and use the bridge if they do not match. With no channel count and no readable audio frames, Studio uses input 1 only.
 - **Local audio bridge**: the local service opens the interface itself through PortAudio ([python-sounddevice](https://python-sounddevice.readthedocs.io/), MIT licence) and streams every channel, up to 32, to the page. The service resamples to the page's sample rate. Its queue holds at most 0.5 seconds; when the page cannot keep up, the oldest audio is dropped and counted. When the interface stops delivering sound for 3 seconds, the app reports that it may have been unplugged.
+
+![Live Studio mapping four independent test tones from a simulated browser input](docs/images/live-studio-browser.png)
 
 Windows setup for the audio bridge:
 
@@ -242,7 +249,7 @@ npm run dev
 | `npm test` | Unit tests (Vitest) |
 | `npm run test:e2e` | Browser tests (Playwright) |
 
-Set `MU3D_BACKEND_URL` before `npm run dev` if the service runs on another address.
+Set `MU3D_BACKEND_URL` before `npm run dev` if the service runs on another local port. Live AI, the bridge and the development proxy require a loopback host (`127.0.0.1`, `localhost` or `[::1]`).
 
 ## AI separation service
 
@@ -260,7 +267,7 @@ py -3.12 -m venv .venv
 
 ### AI models
 
-The service uses [Demucs](https://github.com/adefossez/demucs) 4 (Hybrid Transformer Demucs) on PyTorch. You choose the model on the welcome screen.
+For **uploaded files**, the service uses [Demucs](https://github.com/adefossez/demucs) 4 (Hybrid Transformer Demucs) on PyTorch. You choose the model on the welcome screen. These are separate from the [Live AI model](#live-ai). The MIT licence for Demucs code does not cover its pretrained weights. The [author specifies research use](https://github.com/facebookresearch/demucs/issues/508#issuecomment-1663033356) and [discusses limits by model](https://github.com/adefossez/demucs#license). Do not assume commercial or redistribution rights for those weights.
 
 | Model | Parts | Download | Notes |
 |---|---|---|---|
@@ -317,7 +324,7 @@ All settings are optional environment variables.
 | `MU3D_CORS_ORIGINS` | local dev addresses | Comma-separated list of allowed web origins |
 | `MU3D_FRONTEND_DIST` | `frontend\dist` | Built web app served at `/` when present |
 | `MU3D_FFMPEG`, `MU3D_FFPROBE` | from `PATH` | Paths to FFmpeg tools |
-| `MU3D_LIVE_MODEL` | `htdemucs` | Model used by Live AI |
+| `MU3D_LIVE_MODEL` | `umxhq` | Only Open-Unmix HQ is supported for live input. Remove an old `htdemucs` override. |
 | `MU3D_LIVE_HOP_SECONDS` | `0` (automatic) | How often Live AI separates. `0` measures the computer when Live AI starts and chooses a rate it can keep up with |
 | `MU3D_LIVE_MARGIN_SECONDS` | `0.5` | Extra delay for Live AI on top of the measured processing time |
 | `MU3D_BRIDGE` | `1` | `0` switches the local audio bridge off |
@@ -362,7 +369,7 @@ npx playwright test e2e/separation.spec.ts
 # Separation service tests
 cd ..\backend
 .venv\Scripts\python -m pytest -m "not slow"   # fast tests with a stand-in separator
-.venv\Scripts\python -m pytest                 # also runs real Demucs and a real server process
+.venv\Scripts\python -m pytest                 # also runs Demucs, Open-Unmix HQ and a real server process
 ```
 
 What the tests check:
@@ -379,9 +386,9 @@ What the tests check:
 | Soundstage: stereo position, width, frequency bands and depth clues on generated stereo test signals; analysers read slightly apart; camera framing; parts taking turns without losing time | `frontend\src\tests\soundstage.test.ts`, `frontend\src\tests\dsp.test.ts` |
 | Soundstage in the browser: switching views never touches playback, demo parts land where they were placed, mono and identical-channel files are reported honestly, perspectives and settings, narrow windows, no GPU leaks | `frontend\e2e\soundstage.spec.ts` |
 | Live input: nothing is requested before Start, raw stereo is requested, the input never reaches the speakers, mono and unknown channel counts, blocked permission, unsupported browsers, unplugged devices, switching inputs, repeated start and stop, cancel while waiting, loading the demo stops live input, measured delay. Uses fake devices and streams, never a real microphone. | `frontend\src\tests\liveCapture.test.ts`, `frontend\src\tests\audioEngine.test.ts`, `frontend\e2e\live.spec.ts` |
-| Live AI service: message formats, choice of separation rate, contiguous output, bounded queues and skipping when too slow, one session at a time, no start during a song separation, local-only connections, and a run with the real Demucs model | `backend\tests\test_live.py` |
+| Live AI service: message formats, choice of separation rate, contiguous output, bounded queues and skipping when too slow, one session at a time, no start during a song separation, local-only connections, and real Open-Unmix HQ inference | `backend\tests\test_live.py` |
 | Live AI in the browser: parts play a fixed delay behind the input and in the same frame as each other, the AI failing falls back to Live Mix without a new permission request, a missing model never asks for the microphone, stopping closes the connection and releases the input | `frontend\src\tests\liveModes.test.ts`, `frontend\src\tests\audioEngine.test.ts`, `frontend\e2e\livemodes.spec.ts` |
-| Live Studio: channel mapping rules, browser channels to named instruments, remapping while running, an 8-channel bridge interface with channel names and a stereo pair, a silent channel, a device that disappears, switching between modes, files and the demo | `frontend\src\tests\liveModes.test.ts`, `frontend\e2e\livemodes.spec.ts`, `backend\tests\test_live.py` |
+| Live Studio: 32-channel mapping rules, four distinct browser tones, remapping and restart, an 8-channel bridge interface with channel names and a stereo pair, a silent channel, a device that disappears, switching between modes, files and the demo | `frontend\src\tests\liveModes.test.ts`, `frontend\e2e\livemodes.spec.ts`, `backend\tests\test_live.py` |
 | Spectrum: calibration (a sine reads its level in dBFS), tones between bins, opposite-phase stereo, octave bands, the frequency scale; in the browser known tones and levels, silence, left and right, every source of the demo, view changes without touching playback, narrow windows | `frontend\src\tests\spectrum.test.ts`, `frontend\e2e\spectrum.spec.ts`, `frontend\e2e\livemodes.spec.ts` |
 | Permissions-Policy header on pages and API responses | `backend\tests\test_api.py` |
 | Memory and GPU resources are released when changing songs | `frontend\src\tests\audioEngine.test.ts`, `frontend\e2e\app.spec.ts` |
@@ -405,11 +412,14 @@ flowchart LR
     API[FastAPI]
     Jobs[Job queue]
     Demucs[Demucs on PyTorch]
+    HQ[Open-Unmix HQ on PyTorch]
     Cache[(Song cache<br/>FLAC parts)]
   end
   UI --> Store
   UI -- upload --> API
   API --> Jobs --> Demucs --> Cache
+  Engine -- live stereo --> HQ
+  HQ -- synchronized parts --> Engine
   Cache -- parts --> Engine
   Engine --> Analysis --> Scene
   Registry --> Scene
@@ -436,7 +446,7 @@ frontend/e2e/             Playwright browser tests
 backend/
   api/                    HTTP and WebSocket routes
   live/                   Live AI streaming separation, local audio bridge, binary message formats
-  separation/             separator interface and Demucs implementation
+  separation/             Demucs for songs and Open-Unmix HQ for Live AI
   processing/             decoding, jobs and cache, stem post-processing
   models/                 API data models
   tests/
@@ -508,7 +518,7 @@ How the app stays fast:
 | Separation is very slow | Use *Four stems (faster)*, or install the GPU build with `.\start.ps1 -Gpu`. On a CPU, expect about 0.75 times the song length with the four-part model and 1.5 times with the six-part model. |
 | A guitar or piano is missing | It was too quiet or too rare for a reliable split, so it stays inside *Other instruments*. The four-stem models never split them. |
 | M4A, AAC, OPUS, WebM or WMA files are refused | Install FFmpeg and make sure `ffmpeg` and `ffprobe` are on `PATH`, or set `MU3D_FFMPEG` and `MU3D_FFPROBE`. |
-| The model download fails | Check the internet connection and proxy. Models come from Hugging Face. See [AI models](#ai-models) to download them in advance. |
+| The model download fails | Check the internet connection and proxy. Download [file models](#ai-models) from Hugging Face or [Live AI weights](#live-ai) from Zenodo in advance. |
 | CUDA out of memory | The song is retried on the CPU automatically. Close other GPU programs or set `MU3D_DEVICE=cpu`. |
 | Graphics are choppy | Lower *Scene complexity* or *Particle density*, or keep *Adapt quality to frame rate* on. Check that hardware acceleration is on in the browser settings. |
 | No sound | Click anywhere in the page first (browsers block sound until you interact), check the volume slider, and press *Restore full mix*. |
@@ -517,26 +527,26 @@ How the app stays fast:
 | Live input: everything sits in the centre | The input is mono. Use a stereo audio interface, or the stereo output of a mixing desk, and choose it under *Input settings*. |
 | Live input: *No sound detected* | Check the cable, the input gain on the interface or desk, and that the right input is selected. Another program may also hold the device. |
 | Live input: "could not be opened" | Another program may be using the input exclusively. Close it, or turn off exclusive mode for the device in the Windows sound settings. |
-| Live AI is "not available" | Start the service with `.\start.ps1`. The first start downloads the four-part model (about 80 MB). Live AI also waits while a song is being separated. |
+| Live AI is "not available" | Start the service with `.\start.ps1`. Check the [Open-Unmix HQ download](#live-ai) (about 143 MB from Zenodo) and remove any old `MU3D_LIVE_MODEL` override. Live AI also waits while a song is being separated. |
 | Live AI: "seconds skipped" | The computer separates more slowly than the music plays. Close other heavy programs, use a GPU (`.\start.ps1 -Gpu`), or set a larger `MU3D_LIVE_HOP_SECONDS`, which adds delay but skips less. |
 | Live AI: "too slow for Live AI" | When Live AI starts, the service measures one separation. On a computer without a graphics card the browser draws the 3D scene on the processor too, which can make that measurement too slow. Use a computer with a graphics card, run the service with a GPU (`.\start.ps1 -Gpu`), close other heavy programs, or use Live Mix. |
-| Live Studio shows only 2 channels | Browsers give at most two channels. Choose **Local audio bridge** as the source to use every channel of the interface. |
+| Live Studio inputs are missing or silent | Start first, then check Input settings. Check driver routing. If the browser only delivers mono or stereo, try **Local audio bridge**. |
 | The audio bridge lists no inputs or is "not available" | Make sure `sounddevice` is installed (`backend\.venv\Scripts\python -m pip install sounddevice`), the interface is connected and its driver installed, then press **Refresh**. Check that `MU3D_BRIDGE` is not `0`. For an ASIO-only driver, set `MU3D_BRIDGE_ASIO=1` and restart the service. |
 | Port 8000 is in use | `.\start.ps1 -Port 8001`. In development, also set `$env:MU3D_BACKEND_URL="http://127.0.0.1:8001"` before `npm run dev`. |
 | Disk space | Each separated song uses about 5 to 15 MB per part in `backend\cache`. Delete the folder or a song's subfolder to free space. |
 
 ## Known limitations
 
-- **No strings part from the AI.** No Demucs model separates strings. The strings shape is built and tested, but with real music strings stay inside *Other instruments*. It only appears in the demo.
+- **No strings part from the AI.** The models here keep strings inside *Other instruments*. The strings shape appears in the demo and can be assigned to a separate input in Live Studio.
 - **Guitar and piano are not always found.** The six-part model is less reliable for these two. They are kept only when they are loud and present long enough; the app never guesses an instrument from its frequency range.
-- **Separation of songs is not real time.** Songs are processed once before playback. On the test machine's CPU this took 0.75 times the song length (four parts) to 1.5 times (six parts). Live AI separates while the input plays, but only into four parts and 8 to 14 seconds behind the sound on that CPU. When the browser also draws the 3D scene on the processor (no graphics card), the CPU can be too slow for Live AI; it then says so and the input continues as Live Mix.
+- **Separation of songs is not real time.** Songs are processed once before playback. On the test machine's CPU this took 0.75 times the song length (four parts) to 1.5 times (six parts). Live AI uses a different model with four parts and a [measured delay](#live-ai).
 - **Pitch is an estimate.** Pitch is measured with the YIN method and is shown only when the estimate is confident. It is not a note transcription.
 - **Memory use grows with song length.** The browser keeps each part as uncompressed audio: about 84 MB per part for a 4-minute song, so about 420 MB for five parts.
 - **Not verified here:** 60 frames per second on a real graphics card, the NVIDIA and Apple GPU paths, and browsers other than Chromium (Chrome/Edge). The development machine had no GPU.
 - **Hit detection at very low frame rates.** Analysis runs once per drawn frame. Below about 20 frames per second some very short drum hits can be missed by the visuals. The sound is not affected.
 - **Streaming services are not supported.** Spotify and similar services do not allow access to their audio. Use files you own.
 - **Soundstage depth is an estimate.** It is based on clues in the finished stereo sound and cannot recover the original reverb or dry/wet settings. Parts with identical left and right channels, mono files and mixtures (*Other instruments*, the whole song) get a low confidence or no estimate. AI separation can also leave a little reverb or bleed from other instruments in a part, which can make it look wider or further back.
-- **Live input never plays back.** There are no Solo or Mute buttons for live input. Sound from other programs, the system or the network is not captured. In the browser only the first two channels of an interface are available; more channels need the local audio bridge.
+- **Live input never plays back.** There are no Solo or Mute buttons for live input. Sound from other programs, the system or the network is not captured. Available inputs depend on device routing, browser and driver support.
 - **Live AI quality and delay.** Separating short windows is less clean than separating a whole song, and the parts follow the sound with a delay that depends on the computer. The quality of live separation was not measured against reference stems.
 - **Live input was tested with simulated inputs only.** The tests feed generated tones and a real song into the browser as live streams, and use a simulated interface for the audio bridge. No physical microphone, audio interface, mixing desk or ASIO driver was tested, and only Chromium was tested. Hardware latency was not measured.
 

@@ -216,43 +216,9 @@ class DemucsSeparator:
         return {name: out[i].cpu().numpy().astype(np.float32) for i, name in enumerate(model.sources)}
 
     def live_window(self, model_id: str) -> LiveWindow:
-        """Prepares one-window separation for Live AI (no splitting, no random shifts)."""
-        if not self.available():
-            raise SeparationUnavailable("Demucs is not installed on the server.")
-        import torch
-        from demucs.apply import BagOfModels, apply_model
+        """Share the service's device choice, not the file models, with Live AI."""
+        from separation import umxhq
 
-        model = self._load(model_id)
-        sub_models = list(model.models) if isinstance(model, BagOfModels) else [model]
-        window_seconds = float(min(float(getattr(m, "segment", 7.8)) for m in sub_models))
-        device = self.device()
-        spec = next((m for m in MODELS if m.id == model_id), None)
-
-        def separate(audio: np.ndarray) -> dict[str, np.ndarray]:
-            nonlocal device
-            wav = torch.from_numpy(np.ascontiguousarray(audio, dtype=np.float32))
-            reference = wav.mean(0)
-            mean = reference.mean()
-            std = reference.std()
-            if not torch.isfinite(std) or float(std) < 1e-8:
-                std = torch.tensor(1.0)
-            wav = (wav - mean) / std
-            with torch.inference_mode():
-                try:
-                    out = apply_model(model, wav[None], device=device, shifts=0, split=False, progress=False, num_workers=0)
-                except RuntimeError as exc:
-                    if device == "cpu":
-                        raise
-                    log.warning("Live separation on %s failed (%s); using the CPU", device, log_text(exc)[:200])
-                    device = "cpu"
-                    out = apply_model(model, wav[None], device=device, shifts=0, split=False, progress=False, num_workers=0)
-            out = out[0] * std + mean
-            return {name: out[i].cpu().numpy().astype(np.float32) for i, name in enumerate(model.sources)}
-
-        return LiveWindow(
-            separate=separate,
-            sources=tuple(model.sources),
-            sample_rate=int(model.samplerate),
-            window_seconds=window_seconds,
-            label=spec.label if spec else model_id,
-        )
+        if model_id != umxhq.MODEL_ID:
+            raise SeparationUnavailable("Set MU3D_LIVE_MODEL to umxhq and restart the service.")
+        return umxhq.load_window(self.device())

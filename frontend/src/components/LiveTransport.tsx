@@ -32,6 +32,8 @@ function aiStatusText(ai: AiSession): string {
   if (ai.phase !== 'running') return `${ai.message}...`
   const parts = [`Parts ${(ai.delaySeconds ?? 0).toFixed(1)} s behind the sound`]
   if (ai.skippedSeconds > 0.05) parts.push(`${ai.skippedSeconds.toFixed(1)} s skipped (computer too slow)`)
+  if (ai.unsentBlocks > 0) parts.push(`${ai.unsentBlocks} input blocks skipped`)
+  if (ai.droppedChunks > 0) parts.push(`${ai.droppedChunks} results dropped`)
   if (ai.lateChunks > 0) parts.push(`${ai.lateChunks} late`)
   return parts.join(', ')
 }
@@ -76,7 +78,7 @@ export function LiveTransport() {
   const detail = active
     ? bridge
       ? `${active.label} - ${active.channels ?? 0} channels through the audio bridge`
-      : `${active.label} - ${describeChannels(active.channels)}`
+      : `${active.label} - ${describeChannels(active.channels, studio)}`
     : 'Connecting...'
 
   return (

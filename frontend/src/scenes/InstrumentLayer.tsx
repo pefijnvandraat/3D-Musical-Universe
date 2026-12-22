@@ -2,6 +2,7 @@ import { useFrame } from '@react-three/fiber'
 import { useEffect, useMemo } from 'react'
 import * as THREE from 'three'
 import { analysisEngine } from '../app/controller'
+import { MAX_STUDIO_PARTS } from '../audio/live/studio'
 import { paletteFor } from '../instruments/palettes'
 import { useSettingsStore } from '../state/settingsStore'
 import { isAudible, useStemsStore } from '../state/stemsStore'
@@ -23,8 +24,8 @@ export function InstrumentLayer() {
 
   const beams = useMemo(() => {
     const g = new THREE.BufferGeometry()
-    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(16 * 2 * 3), 3).setUsage(THREE.DynamicDrawUsage))
-    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(16 * 2 * 3), 3).setUsage(THREE.DynamicDrawUsage))
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_STUDIO_PARTS * 2 * 3), 3).setUsage(THREE.DynamicDrawUsage))
+    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(MAX_STUDIO_PARTS * 2 * 3), 3).setUsage(THREE.DynamicDrawUsage))
     g.setDrawRange(0, 0)
     return g
   }, [])
@@ -60,7 +61,7 @@ export function InstrumentLayer() {
     stems.forEach((stem, i) => {
       const p = slotPositions.get(stem.id)
       const f = analysisEngine.getFeatures(stem.id)
-      if (!p || !f || !stem.visible || n >= 16) return
+      if (!p || !f || !stem.visible || n >= MAX_STUDIO_PARTS) return
       const strength = Math.min(1, f.activity * 0.5 + f.pulse * 0.4) * (isAudible(stem, stems) ? 1 : 0.2)
       const c = colors[i]
       pos.set([0, 0, 0, p.x, p.y, p.z], n * 6)
