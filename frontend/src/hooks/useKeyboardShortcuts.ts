@@ -25,7 +25,9 @@ export function useKeyboardShortcuts(toggleFullscreen: () => void): void {
       if (e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e.target)) return
       const ui = useUiStore.getState()
       const stems = useStemsStore.getState()
-      const hasTrack = usePlayerStore.getState().status !== 'empty'
+      const status = usePlayerStore.getState().status
+      // A live input is analysed, not played, so it has no play, seek, solo or mute.
+      const hasTrack = status !== 'empty' && status !== 'live'
       const inDialog = (e.target as HTMLElement | null)?.closest?.('dialog')
       if (inDialog && e.key !== 'Escape') return
       const onButton = (e.target as HTMLElement | null)?.tagName === 'BUTTON'
@@ -68,11 +70,11 @@ export function useKeyboardShortcuts(toggleFullscreen: () => void): void {
           break
         case 'm':
         case 'M':
-          if (stems.selectedId) stems.toggleMute(stems.selectedId)
+          if (hasTrack && stems.selectedId) stems.toggleMute(stems.selectedId)
           break
         case 's':
         case 'S':
-          if (stems.selectedId) stems.toggleSolo(stems.selectedId)
+          if (hasTrack && stems.selectedId) stems.toggleSolo(stems.selectedId)
           break
         default:
           if (/^[1-9]$/.test(e.key)) {

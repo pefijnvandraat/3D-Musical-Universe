@@ -1,6 +1,8 @@
 import { DropZone } from './components/DropZone'
 import { HelpDialog } from './components/HelpDialog'
 import { InstrumentCard } from './components/InstrumentCard'
+import { LiveInputDialog } from './components/LiveInputDialog'
+import { LiveTransport } from './components/LiveTransport'
 import { Notifications, PerfStats } from './components/Notifications'
 import { ProcessingOverlay } from './components/ProcessingOverlay'
 import { SettingsPanel } from './components/SettingsPanel'
@@ -21,6 +23,7 @@ export default function App() {
   const fullscreen = useFullscreen()
   useKeyboardShortcuts(fullscreen.toggle)
   const hasTrack = usePlayerStore((s) => s.status !== 'empty')
+  const live = usePlayerStore((s) => s.track?.source === 'live')
   const jobIdle = useUiStore((s) => s.job.phase === 'idle' || s.job.phase === 'cancelled')
   const leftOpen = useUiStore((s) => s.leftPanelOpen)
   const rightOpen = useUiStore((s) => s.rightPanelOpen)
@@ -39,8 +42,9 @@ export default function App() {
           </p>
         ) : (
           <p className="sr-only">
-            An interactive 3D scene. Each instrument of the loaded song is shown as its own animated shape around a central
-            star. Use the Instruments panel to select, solo, mute or hide instruments with the keyboard.
+            {live
+              ? 'An interactive 3D scene. The live input is shown as one combined shape around a central star, because instruments are not separated live.'
+              : 'An interactive 3D scene. Each instrument of the loaded song is shown as its own animated shape around a central star. Use the Instruments panel to select, solo, mute or hide instruments with the keyboard.'}
           </p>
         )}
         <UniverseCanvas />
@@ -95,7 +99,7 @@ export default function App() {
             </div>
           </div>
         </div>
-        <TransportBar />
+        {live ? <LiveTransport /> : <TransportBar />}
       </div>
 
       {!hasTrack && jobIdle && <WelcomePanel />}
@@ -104,6 +108,7 @@ export default function App() {
       <Notifications />
       <DropZone />
       <HelpDialog />
+      <LiveInputDialog />
     </div>
   )
 }

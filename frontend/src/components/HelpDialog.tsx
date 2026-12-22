@@ -78,6 +78,15 @@ export function HelpDialog() {
         <li>Mono files, parts with identical left and right, and mixtures such as "Other instruments" are marked in the Soundstage panel. Its table lists the same information as text.</li>
       </ul>
 
+      <h3 className="mt-4 font-semibold text-white">Live input</h3>
+      <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
+        <li>Choose <strong>Live input</strong> to show a microphone, USB audio interface or mixing desk as it sounds. The browser asks for permission only when you press Start.</li>
+        <li>The sound is analysed in this browser only. It is not recorded, saved or uploaded, and it is not played through your speakers.</li>
+        <li>The input appears as one whole mix in the Universe and the Soundstage. Instruments are not separated live, so there is no Solo or Mute.</li>
+        <li>Left and right need a stereo input. Built-in microphones are usually mono and show everything in the middle.</li>
+        <li>Stop releases the input at once. Loading a file or the demo also stops it. If the device is unplugged, the app says so and stops.</li>
+      </ul>
+
       <h3 className="mt-4 font-semibold text-white">Moving around</h3>
       <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
         <li>Drag with the left mouse button to rotate. Scroll to zoom. Drag with the right mouse button to pan.</li>
@@ -104,6 +113,9 @@ export function HelpDialog() {
           and press <em>Check again</em>. Without it, songs play as one combined visual.
         </li>
         <li>Slow or choppy graphics: lower <em>Scene complexity</em> or <em>Particle density</em> on the right.</li>
+        <li>
+          Live input blocked: allow microphone access for this page in the browser's site settings, then press Start again.
+        </li>
       </ul>
     </dialog>
   )

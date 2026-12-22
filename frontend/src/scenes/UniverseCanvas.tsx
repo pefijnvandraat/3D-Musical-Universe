@@ -17,7 +17,8 @@ function AnalysisDriver() {
   useFrame((_, dt) => {
     const settings = useSettingsStore.getState()
     analysisEngine.stageActive = useUiStore.getState().viewMode === 'soundstage'
-    analysisEngine.stagePlaying = audioEngine.getState() === 'playing'
+    const engineState = audioEngine.getState()
+    analysisEngine.stagePlaying = engineState === 'playing' || engineState === 'live'
     analysisEngine.stageResponse = settings.stageResponse
     analysisEngine.update(dt, settings.sensitivity)
   }, -2)

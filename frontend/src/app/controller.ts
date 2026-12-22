@@ -13,7 +13,18 @@ import { AudioEngine } from '../audio/AudioEngine'
 import { generateDemoSong } from '../audio/demo/demoSong'
 import { renderDemoStereo } from '../audio/demo/stereoMix'
 import { titleFromFileName, validateAudioFile } from '../audio/fileValidation'
-import { STEM_LABELS, toStemKind, type LoadedStem } from '../audio/types'
+import {
+  LiveCapture,
+  browserEnvironment,
+  describeCaptureError,
+  describeChannels,
+  listInputs,
+  liveSupportProblem,
+  type LiveEnvironment,
+  type LiveSession,
+} from '../audio/live/LiveCapture'
+import { STEM_LABELS, toStemKind, type LoadedStem, type StemDescriptor } from '../audio/types'
+import { useLiveStore } from '../state/liveStore'
 import { usePlayerStore, type TrackInfo } from '../state/playerStore'
 import { useSettingsStore } from '../state/settingsStore'
 import { useStemsStore } from '../state/stemsStore'
@@ -28,8 +39,10 @@ let initialized = false
 let loadCount = 0
 
 const ui = () => useUiStore.getState()
+const live = () => useLiveStore.getState()
 
 function beginLoad(): AbortController {
+  stopLive({ quiet: true })
   activeLoad?.abort()
   activeLoad = new AbortController()
   return activeLoad
@@ -288,6 +301,153 @@ export function setVolume(volume: number): void {
   usePlayerStore.getState().setVolume(volume)
 }
 
+// Live input ----------------------------------------------------------------
+
+const LIVE_STEM: StemDescriptor = { id: 'live', kind: 'mix', label: 'Live input' }
+const liveEnvironment: () => LiveEnvironment = browserEnvironment
+let watchingDevices = false
+
+const capture = new LiveCapture(() => liveEnvironment(), {
+  onEnded: (session) => {
+    clearLiveTrack()
+    const message = `The live input "${session.label}" stopped. It may have been unplugged or switched off. Reconnect it and press Start, or choose another input.`
+    live().setDisconnected(message)
+    reportLiveProblem(message)
+    void refreshLiveDevices()
+  },
+  onMuteChange: (_session, muted) => {
+    live().setMuted(muted)
+    ui().announce(
+      muted
+        ? 'The system paused the live input. No sound arrives until it resumes.'
+        : 'The live input receives sound again.',
+    )
+  },
+})
+
+/** Why live input cannot work in this browser, or null when it can. */
+export function liveUnsupportedReason(): string | null {
+  return liveSupportProblem(liveEnvironment())?.message ?? null
+}
+
+/** The dialog shows live-input problems itself; when it is closed they appear as a message. */
+function reportLiveProblem(message: string): void {
+  if (live().dialogOpen) return
+  ui().pushToast('error', message)
+  ui().announce(message)
+}
+
+function clearLiveTrack(): void {
+  if (!audioEngine.isLive) return
+  audioEngine.unload()
+  analysisEngine.detach()
+  useStemsStore.getState().setStems([])
+  usePlayerStore.getState().setTrack(null, 0)
+}
+
+function watchDevices(): void {
+  if (watchingDevices) return
+  const devices = liveEnvironment().devices
+  if (typeof devices?.addEventListener !== 'function') return
+  watchingDevices = true
+  devices.addEventListener('devicechange', () => void refreshLiveDevices())
+}
+
+/**
+ * Inputs are listed only after the user opens the live input dialog, and
+ * their names only appear once access is allowed.
+ */
+export async function refreshLiveDevices(): Promise<void> {
+  const { inputs, labelled } = await listInputs(liveEnvironment().devices)
+  live().setDevices(inputs, labelled)
+}
+
+export function openLiveDialog(): void {
+  live().setDialogOpen(true)
+  watchDevices()
+  void refreshLiveDevices()
+}
+
+export function closeLiveDialog(): void {
+  live().setDialogOpen(false)
+}
+
+/**
+ * Starts the live input, or switches to the selected input while one is
+ * running. Call it from the Start click: the audio context resumes inside the
+ * click, and the browser asks for permission only now.
+ */
+export async function startLive(): Promise<void> {
+  const problem = liveSupportProblem(liveEnvironment())
+  if (problem) {
+    live().setError(problem.kind, problem.message)
+    reportLiveProblem(problem.message)
+    return
+  }
+  const deviceId = live().selectedDeviceId
+  const ctx = audioEngine.context
+  const resumed = ctx.state === 'running' ? Promise.resolve() : ctx.resume().catch(() => undefined)
+  watchDevices()
+  live().setRequesting()
+  let session: LiveSession | null
+  try {
+    session = await capture.open(deviceId)
+  } catch (err) {
+    const error = describeCaptureError(err, deviceId !== '')
+    // When switching, the previous input was already released.
+    clearLiveTrack()
+    live().setError(error.kind, error.message)
+    reportLiveProblem(error.message)
+    return
+  }
+  if (!session) return
+  await resumed
+  if (capture.session !== session) return
+  // The live input replaces whatever was loading or playing.
+  activeLoad?.abort()
+  activeLoad = null
+  audioEngine.loadLive(session.stream, session.channels, LIVE_STEM)
+  analysisEngine.attach(audioEngine.analysers, ctx.sampleRate)
+  useStemsStore.getState().setStems([{ ...LIVE_STEM }])
+  usePlayerStore
+    .getState()
+    .setTrack({ title: 'Live input', source: 'live', detail: `${session.label} - ${describeChannels(session.channels)}` }, 0)
+  loadCount++
+  ui().resetJob()
+  live().setLive({
+    deviceId: session.deviceId,
+    label: session.label,
+    channels: session.channels,
+    sampleRate: session.sampleRate,
+    processing: session.processing,
+  })
+  live().setDialogOpen(false)
+  ui().announce(
+    `Live input started from ${session.label}, ${describeChannels(session.channels)}. The sound is analysed in this browser only. It is not recorded, uploaded or played back.`,
+  )
+  if (session.processing.length > 0)
+    ui().pushToast(
+      'info',
+      `Your browser kept ${session.processing.join(' and ')} on for this input, so levels and stereo may be changed.`,
+    )
+  void refreshLiveDevices()
+}
+
+/** Stops the live input (or a request still waiting for permission) and releases the device. */
+export function stopLive(options: { quiet?: boolean } = {}): void {
+  const status = live().status
+  capture.close()
+  clearLiveTrack()
+  if (status !== 'live' && status !== 'requesting') return
+  live().setStopped()
+  if (!options.quiet) ui().announce('Live input stopped. Nothing was recorded.')
+}
+
+/** Latest live input levels for the meters, or null when no live input runs. */
+export function liveLevels() {
+  return audioEngine.liveLevels()
+}
+
 /** Called once from main.tsx. */
 export function initApp(): void {
   if (initialized) return
@@ -330,6 +490,22 @@ export function initApp(): void {
     quality: useUiStore.getState().quality,
   }))
   registerProbe('loads', () => loadCount)
+  registerProbe('live', () => {
+    const s = live()
+    return {
+      status: s.status,
+      message: s.message,
+      errorKind: s.errorKind,
+      devices: s.devices,
+      labelled: s.labelled,
+      selectedDeviceId: s.selectedDeviceId,
+      active: s.active,
+      muted: s.muted,
+      dialogOpen: s.dialogOpen,
+      trackStates: capture.session ? capture.session.stream.getTracks().map((t) => t.readyState) : [],
+      levels: audioEngine.liveLevels(),
+    }
+  })
   registerProbe('soundstage', () => {
     const layout = analysisEngine.stageLayout
     const round = (v: number) => Math.round(v * 1000) / 1000

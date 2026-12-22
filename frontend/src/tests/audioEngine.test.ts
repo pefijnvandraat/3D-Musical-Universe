@@ -31,6 +31,9 @@ class FakeNode {
 
 class FakeGain extends FakeNode {
   gain = new FakeParam()
+  channelCount = 2
+  channelCountMode = 'max'
+  channelInterpretation = 'speakers'
 }
 
 class FakeAnalyser extends FakeNode {
@@ -38,6 +41,11 @@ class FakeAnalyser extends FakeNode {
   smoothingTimeConstant = 0.8
   minDecibels = -100
   maxDecibels = -30
+  /** Constant sample value returned as time-domain data. */
+  level = 0
+  getFloatTimeDomainData(out: Float32Array) {
+    out.fill(this.level)
+  }
 }
 
 class FakeSource extends FakeNode {
@@ -79,6 +87,12 @@ class FakeContext {
     const s = new FakeSource(this)
     this.sources.push(s)
     return s
+  }
+  streamSources: { stream: unknown; node: FakeNode }[] = []
+  createMediaStreamSource(stream: unknown) {
+    const node = new FakeNode()
+    this.streamSources.push({ stream, node })
+    return node
   }
   async resume() {
     this.state = 'running'
@@ -303,5 +317,105 @@ describe('AudioEngine resource handling', () => {
     await engine.dispose()
     expect(ctx.state).toBe('closed')
     expect(engine.getState()).toBe('empty')
+  })
+})
+
+/** Every node reachable from `start` through its connections. */
+function reachable(start: FakeNode): Set<FakeNode> {
+  const seen = new Set<FakeNode>()
+  const queue = [start]
+  while (queue.length > 0) {
+    const node = queue.pop() as FakeNode
+    if (seen.has(node)) continue
+    seen.add(node)
+    queue.push(...node.connections)
+  }
+  return seen
+}
+
+describe('AudioEngine live input', () => {
+  const LIVE = { id: 'live', kind: 'mix', label: 'Live input' } as const
+  const stream = {} as MediaStream
+
+  function setupLive(channels: number | null) {
+    const ctx = new FakeContext()
+    ctx.state = 'running'
+    const engine = new AudioEngine(() => ctx as unknown as AudioContext)
+    engine.loadLive(stream, channels, LIVE)
+    const source = ctx.streamSources[0].node
+    return { ctx, engine, source }
+  }
+
+  it('analyses the input without ever sending it to the speakers', () => {
+    const { ctx, engine, source } = setupLive(2)
+    expect(ctx.streamSources[0].stream).toBe(stream)
+    const nodes = reachable(source)
+    expect(nodes.has(ctx.destination)).toBe(false)
+    const analysers = engine.analysers
+    expect(analysers).toHaveLength(1)
+    expect(analysers[0]).toMatchObject({ id: 'live', kind: 'mix' })
+    expect(nodes.has(analysers[0].analyser as unknown as FakeNode)).toBe(true)
+    expect(nodes.has(analysers[0].stage?.right as unknown as FakeNode)).toBe(true)
+    expect(engine.debugInfo().liveInput).toEqual({ channels: 2, tapChannels: 2, monitored: false })
+  })
+
+  it('treats a mono input as mono and up-mixes an input of unknown width so it shows centred', () => {
+    const mono = setupLive(1)
+    expect(mono.engine.analysers[0].stage?.channels).toBe(1)
+    const unknown = setupLive(null)
+    const tap = unknown.engine.analysers[0].stage
+    expect(tap?.channels).toBe(2)
+    const upmix = unknown.source.connections.find((n) => n instanceof FakeGain) as FakeGain
+    expect(upmix).toBeDefined()
+    expect(upmix.channelCount).toBe(2)
+    expect(upmix.channelCountMode).toBe('explicit')
+    expect(upmix.channelInterpretation).toBe('speakers')
+    expect(upmix.connections).toContain(tap?.input as unknown as FakeNode)
+  })
+
+  it('counts elapsed time from the start and ignores play, seek and restart', async () => {
+    const { ctx, engine } = setupLive(2)
+    expect(engine.getState()).toBe('live')
+    ctx.currentTime = 10 + 42.5
+    expect(engine.getCurrentTime()).toBeCloseTo(42.5, 9)
+    await engine.play()
+    engine.seek(3)
+    await engine.restart()
+    await engine.togglePlay()
+    expect(engine.getState()).toBe('live')
+    expect(ctx.sources).toHaveLength(0)
+    expect(engine.getCurrentTime()).toBeCloseTo(42.5, 9)
+  })
+
+  it('reports left and right levels in dBFS', () => {
+    const { engine } = setupLive(2)
+    const tap = engine.analysers[0].stage
+    ;(tap?.left as unknown as FakeAnalyser).level = 0.5
+    ;(tap?.right as unknown as FakeAnalyser).level = 0.25
+    const levels = engine.liveLevels()
+    expect(levels?.leftDb).toBeCloseTo(-6.02, 1)
+    expect(levels?.rightDb).toBeCloseTo(-12.04, 1)
+    expect(levels?.peakDb).toBeCloseTo(-6.02, 1)
+    const mono = setupLive(1).engine
+    expect(mono.liveLevels()?.rightDb).toBeNull()
+  })
+
+  it('releases every live node on unload and when a file replaces it', () => {
+    const { ctx, engine, source } = setupLive(null)
+    const nodes = [...reachable(source)]
+    engine.load([{ id: 'mix', kind: 'mix', label: 'Mix', buffer: { duration: 5 } as AudioBuffer }])
+    expect(nodes.every((n) => n.disconnected)).toBe(true)
+    expect(engine.isLive).toBe(false)
+    expect(engine.liveLevels()).toBeNull()
+    expect(engine.debugInfo().liveInput).toBeNull()
+    expect(engine.getState()).toBe('ready')
+
+    engine.loadLive(stream, 2, LIVE)
+    const second = ctx.streamSources[1].node
+    const secondNodes = [...reachable(second)]
+    engine.unload()
+    expect(secondNodes.every((n) => n.disconnected)).toBe(true)
+    expect(engine.getState()).toBe('empty')
+    expect(engine.analysers).toHaveLength(0)
   })
 })

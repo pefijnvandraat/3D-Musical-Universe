@@ -1,10 +1,10 @@
 import { useEffect, useId, useState } from 'react'
 import { listTracks, type TrackDto } from '../api/separationApi'
-import { loadCachedTrack, loadDemo, refreshBackendHealth } from '../app/controller'
+import { loadCachedTrack, loadDemo, openLiveDialog, refreshBackendHealth } from '../app/controller'
 import { MAX_FILE_MB } from '../audio/fileValidation'
 import { useUiStore } from '../state/uiStore'
 import { formatTime } from '../utils/format'
-import { SparkIcon, UploadIcon } from './icons'
+import { MicIcon, SparkIcon, UploadIcon } from './icons'
 import { useFilePicker } from './TopBar'
 
 /** First screen: explains the experience and offers upload, demo and recent tracks. */
@@ -47,11 +47,21 @@ export function WelcomePanel() {
           <button type="button" className="btn px-5 py-2.5 text-sm" onClick={() => void loadDemo()}>
             <SparkIcon /> Try the demo signals
           </button>
+          <button
+            type="button"
+            className="btn px-5 py-2.5 text-sm"
+            onClick={openLiveDialog}
+            aria-haspopup="dialog"
+            data-testid="welcome-live"
+          >
+            <MicIcon /> Use live input
+          </button>
           {picker.input}
         </div>
         <p className="mt-2 text-xs text-white/50">
           MP3, WAV, FLAC, OGG, OPUS, M4A, AAC or AIFF, up to {MAX_FILE_MB} MB. You can also drop a file anywhere. The demo
-          uses generated test tones, not AI separation.
+          uses generated test tones, not AI separation. Live input shows a microphone, audio interface or mixing desk as
+          one whole mix; it is analysed only, never recorded.
         </p>
 
         <div className="mt-5 rounded-2xl bg-white/5 p-3 text-left text-sm">

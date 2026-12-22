@@ -3,10 +3,12 @@ import { analysisEngine } from '../app/controller'
 import type { SoundstageFeatures } from '../audio/analysis/soundstage'
 import { paletteFor } from '../instruments/palettes'
 import { formatHz } from '../scenes/soundstage/stageLayout'
+import { usePlayerStore } from '../state/playerStore'
 import { useSettingsStore } from '../state/settingsStore'
 import { useStemsStore } from '../state/stemsStore'
 import {
   DEPTH_CAVEAT,
+  DEPTH_CAVEAT_LIVE,
   describeDepth,
   describePan,
   describeRange,
@@ -29,8 +31,8 @@ interface StageRow {
   notes: string[]
 }
 
-function widthText(f: SoundstageFeatures): string {
-  if (f.evidence === 'mono-file') return 'no width (mono file)'
+function widthText(f: SoundstageFeatures, live: boolean): string {
+  if (f.evidence === 'mono-file') return live ? 'no width (mono input)' : 'no width (mono file)'
   if (f.evidence === 'identical') return 'no width (identical)'
   return describeWidth(f.overallWidth)
 }
@@ -38,6 +40,7 @@ function widthText(f: SoundstageFeatures): string {
 function buildRows(): StageRow[] {
   const { stems } = useStemsStore.getState()
   const theme = useSettingsStore.getState().theme
+  const live = usePlayerStore.getState().track?.source === 'live'
   const rows: StageRow[] = []
   for (const stem of stems) {
     const f = analysisEngine.getStage(stem.id)
@@ -49,10 +52,10 @@ function buildRows(): StageRow[] {
       color: paletteFor(theme, stem.kind).primary,
       audibility: stageAudibility(stem, stems, f.level),
       heard,
-      position: heard ? { main: describePan(f.centerPan), detail: widthText(f) } : { main: 'Not heard yet', detail: '' },
+      position: heard ? { main: describePan(f.centerPan), detail: widthText(f, live) } : { main: 'Not heard yet', detail: '' },
       range: describeRange(f),
       depth: describeDepth(f),
-      notes: evidenceNotes(f),
+      notes: evidenceNotes(f, live),
     })
   }
   return rows
@@ -107,6 +110,7 @@ const AUDIBILITY_STYLE: Record<StageAudibility, string> = {
 /** The Soundstage readings as text: a semantic data table plus notes on what could not be measured. */
 export function SoundstagePanel() {
   const rows = useStageRows()
+  const live = usePlayerStore((s) => s.track?.source === 'live')
   const topHz = analysisEngine.stageLayout?.topHz ?? 22000
   const noted = rows.filter((r) => r.notes.length > 0)
   return (
@@ -119,11 +123,13 @@ export function SoundstagePanel() {
         Soundstage
       </h2>
       <p className="text-[0.72rem] leading-snug text-white/70">
-        Measured: left/right position, stereo width and frequency range (20 Hz to {formatHz(topHz)}). Estimated: depth.
-        This view only analyses the sound; the mix you hear does not change.
+        Measured: left/right position, stereo width and frequency range (20 Hz to {formatHz(topHz)}). Estimated: depth.{' '}
+        {live
+          ? 'This view only analyses the live input; nothing is played back, recorded or changed.'
+          : 'This view only analyses the sound; the mix you hear does not change.'}
       </p>
       {rows.length === 0 ? (
-        <p className="text-[0.72rem] text-white/60">Load a song or the demo to see where each part sits.</p>
+        <p className="text-[0.72rem] text-white/60">Load a song, the demo or a live input to see where each part sits.</p>
       ) : (
         <>
           <div
@@ -133,7 +139,7 @@ export function SoundstagePanel() {
             className="overflow-x-auto rounded-lg bg-white/5 focus-visible:outline-2 focus-visible:outline-violet-400"
           >
             <table className="stage-table" data-testid="soundstage-table">
-              <caption id="soundstage-table-caption">Where each part sits, updated twice a second while playing</caption>
+              <caption id="soundstage-table-caption">Where each part sits, updated twice a second while sound plays</caption>
               <thead>
                 <tr>
                   <th scope="col">Part</th>
@@ -175,7 +181,7 @@ export function SoundstagePanel() {
           )}
         </>
       )}
-      <p className="text-[0.68rem] leading-snug text-white/55">{DEPTH_CAVEAT}</p>
+      <p className="text-[0.68rem] leading-snug text-white/55">{live ? DEPTH_CAVEAT_LIVE : DEPTH_CAVEAT}</p>
     </section>
   )
 }
@@ -184,6 +190,7 @@ export function SoundstagePanel() {
 export function SoundstageLegend() {
   const rows = useStageRows()
   const showDepth = useSettingsStore((s) => s.stageShowDepth)
+  const live = usePlayerStore((s) => s.track?.source === 'live')
   const topHz = analysisEngine.stageLayout?.topHz ?? 22000
   return (
     <section
@@ -205,7 +212,7 @@ export function SoundstageLegend() {
         <span>Brighter = louder, wider = wider stereo</span>
       </p>
       {rows.length > 0 && (
-        <ul className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5" aria-label="What you hear">
+        <ul className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5" aria-label={live ? 'What the input picks up' : 'What you hear'}>
           {rows.map((r) => (
             <li key={r.id} className="flex items-center gap-1" data-stem={r.id}>
               <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ background: r.color, opacity: r.audibility === 'Audible' ? 1 : 0.4 }} />

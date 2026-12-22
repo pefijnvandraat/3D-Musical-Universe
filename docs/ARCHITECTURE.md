@@ -42,14 +42,14 @@ When the service is not running, an uploaded song is played and shown as one com
 
 | Folder | Responsibility |
 |---|---|
-| `app/` | `controller.ts` runs the main use cases (load demo, upload and separate, load a cached song, play, pause, seek, restart) and connects the audio engine, analysis and stores. `diagnostics.ts` registers read-only probes on `window.__MU3D__` for tests. |
+| `app/` | `controller.ts` runs the main use cases (load demo, upload and separate, load a cached song, play, pause, seek, restart, start, switch and stop live input) and connects the audio engine, analysis and stores. `diagnostics.ts` registers read-only probes on `window.__MU3D__` for tests. |
 | `api/` | Typed client for the separation service, including upload progress and cancellation. |
-| `audio/` | `AudioEngine.ts` (playback), `fileValidation.ts`, `demo/` (generated demo song) and `analysis/` (per-part feature extraction). |
+| `audio/` | `AudioEngine.ts` (playback and live analysis), `fileValidation.ts`, `demo/` (generated demo song), `live/` (opening and releasing live inputs) and `analysis/` (per-part feature extraction). |
 | `instruments/` | One React component per instrument shape, colour palettes and the instrument registry. |
 | `scenes/` | Canvas, camera, orbit layout, central anchor, background environments, post-processing, quality governor and presets. |
 | `shaders/` | Shared GLSL snippets and material factories. |
-| `state/` | Zustand stores: `playerStore` (track and transport), `stemsStore` (parts, selection, solo/mute/visibility), `settingsStore` (visual settings, saved in the browser) and `uiStore` (panels, dialogs, notices, live quality level). |
-| `components/` | Interface: top bar, instrument panel and card, settings panel, transport bar, welcome screen, processing overlay, help dialog, notifications. |
+| `state/` | Zustand stores: `playerStore` (track and transport), `stemsStore` (parts, selection, solo/mute/visibility), `settingsStore` (visual settings, saved in the browser), `uiStore` (panels, dialogs, notices, live quality level) and `liveStore` (live input status, devices, errors). |
+| `components/` | Interface: top bar, instrument panel and card, settings panel, transport bar, live input dialog and live bar, welcome screen, processing overlay, help dialog, notifications. |
 
 ### Playback and synchronisation
 
@@ -67,6 +67,28 @@ The stereo tap is a `ChannelSplitterNode` feeding three analysers (FFT size 8192
 - **One start call for all parts.** Play, seek and restart stop all sources and create new ones that start with the same `start(when, offset)`, with `when` slightly in the future. All parts therefore begin on the same audio sample. The tests read these values back and check that they are identical for every part.
 - **Solo and mute** only change the part gains, with a short ramp to avoid clicks. Mute always wins over solo. Because the analysers sit before the gains, a muted part keeps its analysis. Its shape dims to show that it is not heard, but it stays in place.
 - **Changing songs** stops and disconnects all nodes, drops all buffer references and ignores late `ended` events from the old song. A counter of live buffers (using `FinalizationRegistry`) lets the browser tests confirm that old songs are really freed.
+
+### Live input
+
+`audio/live/LiveCapture.ts` opens and closes one live input (microphone, USB audio interface or mixing desk) with `getUserMedia`. It has no Web Audio code and takes `navigator.mediaDevices` through a small interface, so unit tests pass a fake.
+
+```text
+MediaStream ──► MediaStreamAudioSourceNode ──► analyser                 (Universe analysis)
+                                   └─[up-mix]─► stereo tap              (Soundstage)
+                                                (no path to the master gain or the speakers)
+```
+
+- **Permission only on Start.** Nothing calls `getUserMedia` until the user presses *Start live input*, after the dialog has explained what happens. The device list (`enumerateDevices`) is read only after the user opens the dialog. Names stay neutral ("Audio input 1") until the browser shows them after access is allowed.
+- **Raw sound.** The request asks for `channelCount: { ideal: 2 }` and turns off `echoCancellation`, `noiseSuppression` and `autoGainControl`, because they change levels and stereo. `track.getSettings()` reports what the browser actually delivered: the channel count, the device and any processing it kept on, which the app shows to the user.
+- **Channels.** A known mono input gets a mono tap, so the Soundstage reports *Mono input*. A known stereo or larger input goes straight into the stereo tap, whose splitter uses channels 1 and 2. When the browser does not report the channel count, a gain node with `channelCount 2`, `explicit` and `speakers` up-mixes the input first, so a mono signal shows centred instead of hard left.
+- **Not monitored.** The live source connects to the analysers only. It never reaches the master gain or the speakers, so there is no feedback, and nothing is recorded or uploaded. Volume, solo and mute do not apply.
+- **Clock.** In the engine state `live`, `getCurrentTime()` returns the time since the input started, from the same `AudioContext` clock. Play, pause, seek and restart do nothing. The Soundstage analysis treats `live` like `playing`.
+- **Races and clean-up.** Every `open()` gets a token. A stream that arrives after a newer start, a stop or a file load is stopped at once, so repeated Start and Stop clicks never leave an input open. Switching inputs stops the old tracks before the new stream is used. Stopping disconnects every live node and stops every track. Loading a song, a cached song or the demo stops live input first. A track `ended` event (device unplugged or switched off) stops live input and tells the user; `mute`/`unmute` events show that the system paused the input. A `devicechange` listener, added only after the dialog was opened, keeps the device list current.
+- **Errors.** `NotAllowedError` and `SecurityError` (blocked), `NotFoundError` (no input), `OverconstrainedError` (the selected input is gone), `NotReadableError` and `AbortError` (in use or blocked by the system), an insecure page and a missing API each get a plain message that says what to do.
+- **Permissions-Policy.** The service and the Vite servers send `microphone=(self), camera=(), geolocation=(), display-capture=()`.
+- **Levels.** `audioEngine.liveLevels()` reads the left and right analysers' waveforms (the latest 2048 samples) and returns RMS and peak in dBFS for the meters in the live bar.
+
+The live input is one part of kind `mix` with the id `live`. It reuses the Universe's whole-song shape and the Soundstage's analysis unchanged. Live AI separation, system or tab audio, network audio and multichannel routing are not part of this first phase.
 
 ### Analysis
 
@@ -173,6 +195,7 @@ The scene (`scenes/InstrumentLayer.tsx` and `InstrumentSlot.tsx`) asks the regis
 - The Universe/Soundstage switch and the perspective buttons are toggle buttons with `aria-pressed`. The 3D area's name and description change with the view.
 - The Soundstage has a semantic data table with the same information as the 3D picture, in a keyboard-scrollable region (`tabindex="0"`). The response time slider speaks its value in seconds.
 - Keyboard shortcuts are ignored while a slider or text field has focus. `V` switches between the two views.
+- The live input dialog is a native modal `<dialog>` named by its level-1 heading. The browser handles focus, `Esc` and the backdrop, and `autofocus` puts focus on *Start live input* (or on the input list while live). It explains what happens before any permission request. Errors appear in an `alert`; starting, stopping and disconnecting are announced once through the polite live region. The live bar's level meters are hidden from screen readers; a text line gives the levels and updates at most twice a second without being announced. When the dialog closes and the control that opened it is gone, focus moves to *Stop live input*; after stopping, focus moves to *Live input* in the top bar.
 
 ## Separation service
 
@@ -188,7 +211,7 @@ The scene (`scenes/InstrumentLayer.tsx` and `InstrumentSlot.tsx`) asks the regis
 | `separation/base.py` | `Separator` interface (so tests can use a stand-in) |
 | `separation/demucs_separator.py` | Demucs models, device choice, progress callback, GPU-to-CPU fallback |
 | `config.py` | Settings from environment variables, ASCII-safe log text |
-| `main.py` | App factory, CORS, upload size limit, static hosting of the built web app |
+| `main.py` | App factory, CORS, upload size limit, `Permissions-Policy` header, static hosting of the built web app |
 
 ### Processing pipeline
 
@@ -211,10 +234,10 @@ Song names can contain any character, while a Windows console often uses code pa
 
 | Level | Tool | Focus |
 |---|---|---|
-| Unit (web) | Vitest + jsdom | Analysis maths, onset and pitch detection, each instrument reacting only to its own generated signal, audio engine scheduling with a fake `AudioContext`, layout and settings |
+| Unit (web) | Vitest + jsdom | Analysis maths, onset and pitch detection, each instrument reacting only to its own generated signal, audio engine scheduling with a fake `AudioContext`, live input with fake devices, streams and tracks, layout and settings |
 | Unit and API (service) | pytest + FastAPI TestClient | All endpoints, errors, cache, cancel, delete, post-processing, with a stand-in separator |
 | Real AI | pytest (marked `slow`) | Real Demucs on generated drums-and-bass audio, and a real server process |
-| Browser | Playwright with Chromium (software WebGL) | Upload errors, playback, seek, synchronisation, solo/mute, independent reactions, camera, clicking shapes in 3D, presets, settings, full screen, help, resource release, measured frame rate |
+| Browser | Playwright with Chromium (software WebGL) | Upload errors, playback, seek, synchronisation, solo/mute, independent reactions, camera, clicking shapes in 3D, presets, settings, full screen, help, resource release, measured frame rate; live input with a fake `navigator.mediaDevices` whose devices are panned test tones in real `MediaStream`s |
 | End to end | Playwright + running service | A real song from upload through AI separation to playback |
 
 The demo song (`audio/demo/demoSong.ts`) is generated from a fixed seed, so tests can rely on known sections: an intro with strings and piano (0-4 s), a groove that adds bass and drums (4-12 s), the full band (12-20 s), a breakdown with vocals and piano (20-24 s) and a finale (24-32 s).
